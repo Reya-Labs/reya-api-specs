@@ -855,7 +855,7 @@
         },
         "hasCorrelatedCollateral": {
           "type": "boolean",
-          "description": "True when the account holds non-stable collateral that tracks this market's underlying; the liquidation price moves that collateral with the mark.",
+          "description": "True when the account holds or owes non-stable collateral that tracks this market's underlying; the liquidation price moves that collateral with the mark.",
           "example": false
         },
         "updatedAt": {
