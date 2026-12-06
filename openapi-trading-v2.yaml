@@ -804,10 +804,10 @@ paths:
         and funding value fixed, then round toward the current mark onto the market's price
         tick. Collateral whose price tracks this market (for example WETH or wstETH with an
         ETH perpetual) moves in proportion to the mark; every other collateral price stays
-        fixed. `hasCorrelatedCollateral` flags an account holding such collateral: for a long,
-        liquidation then comes sooner than the position alone would put it, and a short that
-        the collateral outweighs is liquidated as the market falls, so its price is below the
-        mark. A null liquidation price means no positive price is the boundary, not
+        fixed. `hasCorrelatedCollateral` flags an account holding such collateral (or owing
+        it): collateral held brings a long's liquidation sooner than the position alone would
+        put it (a debt in it, later), and a short that the collateral outweighs is liquidated
+        as the market falls, so its price is below the mark. A null liquidation price means no positive price is the boundary, not
         necessarily that the account is safe. These are estimates from indexed state, not
         guaranteed execution or liquidation prices.
       operationId: getWalletPositionRisk
