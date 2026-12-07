@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Reya DEX Trading API v2
-  version: 3.7.19
+  version: 3.7.20
   contact:
     name: Reya Network
     url: https://reya.xyz
@@ -799,14 +799,17 @@ paths:
         GET /wallet/{address}/positions stays the position record itself and never fails
         on valuation inputs.
 
-        Liquidation prices use cross margin: move only this market's mark until the
-        account's margin balance equals its liquidation margin requirement, keeping every
-        other mark, collateral price and funding value fixed, then round toward the current
-        mark onto the market's price tick. `hasCorrelatedCollateral` flags an account holding
-        non-stable collateral that tracks this market; the estimate does not model that
-        collateral moving with the market. A null liquidation price means no positive price
-        is the boundary, not necessarily that the account is safe. These are estimates from
-        indexed state, not guaranteed execution or liquidation prices.
+        Liquidation prices use cross margin: move this market's mark until the account's
+        margin balance equals its liquidation margin requirement, keeping every other mark
+        and funding value fixed, then round toward the current mark onto the market's price
+        tick. Collateral whose price tracks this market (for example WETH or wstETH with an
+        ETH perpetual) moves in proportion to the mark; every other collateral price stays
+        fixed. `hasCorrelatedCollateral` flags an account holding such collateral (or owing
+        it): collateral held brings a long's liquidation sooner than the position alone would
+        put it (a debt in it, later), and a short that the collateral outweighs is liquidated
+        as the market falls, so its price is below the mark. A null liquidation price means no positive price is the boundary, not
+        necessarily that the account is safe. These are estimates from indexed state, not
+        guaranteed execution or liquidation prices.
       operationId: getWalletPositionRisk
       tags:
         - Wallet Data
