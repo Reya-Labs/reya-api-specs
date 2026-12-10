@@ -8,14 +8,18 @@ on:
       - 'asyncapi-exec-v2.yaml'
       - 'trading-schemas.json'
 
+# Read-only by default; the one job that pushes the bump and comments asks for
+# write access itself.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   version-bump:
     name: Version Bump for API Specs
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     if: github.event.action == 'opened' || github.event.action == 'synchronize'
     
     steps:
@@ -35,12 +39,23 @@ jobs:
           sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64
           sudo chmod +x /usr/local/bin/yq
 
+      # The versions come from the PR's files, so treat them as untrusted: each must
+      # be a plain MAJOR.MINOR.PATCH before it becomes a step output. Later steps
+      # read every output and github.* value through env:, never as ${{ }} inside a
+      # script, so a crafted value can't run as shell or JavaScript.
       - name: Get current versions
         id: current-versions
         run: |
           OPENAPI_VERSION=$(yq '.info.version' openapi-trading-v2.yaml)
           ASYNCAPI_VERSION=$(yq '.info.version' asyncapi-trading-v2.yaml)
           EXEC_VERSION=$(yq '.info.version' asyncapi-exec-v2.yaml)
+          for v in "$OPENAPI_VERSION" "$ASYNCAPI_VERSION" "$EXEC_VERSION"; do
+            if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "❌ ERROR: every spec version must be MAJOR.MINOR.PATCH (digits only)."
+              printf 'Got: %q\n' "$v"
+              exit 1
+            fi
+          done
           echo "openapi_version=$OPENAPI_VERSION" >> $GITHUB_OUTPUT
           echo "asyncapi_version=$ASYNCAPI_VERSION" >> $GITHUB_OUTPUT
           echo "exec_version=$EXEC_VERSION" >> $GITHUB_OUTPUT
@@ -50,9 +65,11 @@ jobs:
 
       - name: Check if versions were modified in PR
         id: check-modified
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           # Get the base branch commit
-          BASE_SHA=$(git merge-base HEAD origin/${{ github.base_ref }})
+          BASE_SHA=$(git merge-base HEAD "origin/${BASE_REF}")
 
           # Simple check: did the version line change?
           if git diff $BASE_SHA HEAD -- openapi-trading-v2.yaml | grep -q "^\+.*version:"; then
@@ -85,11 +102,11 @@ jobs:
 
       - name: Check version consistency
         id: check-consistency
+        env:
+          OPENAPI_VERSION: ${{ steps.current-versions.outputs.openapi_version }}
+          ASYNCAPI_VERSION: ${{ steps.current-versions.outputs.asyncapi_version }}
+          EXEC_VERSION: ${{ steps.current-versions.outputs.exec_version }}
         run: |
-          OPENAPI_VERSION="${{ steps.current-versions.outputs.openapi_version }}"
-          ASYNCAPI_VERSION="${{ steps.current-versions.outputs.asyncapi_version }}"
-          EXEC_VERSION="${{ steps.current-versions.outputs.exec_version }}"
-
           if [ "$OPENAPI_VERSION" = "$ASYNCAPI_VERSION" ] && [ "$OPENAPI_VERSION" = "$EXEC_VERSION" ]; then
             echo "versions_match=true" >> $GITHUB_OUTPUT
             echo "✅ Versions are consistent: $OPENAPI_VERSION"
@@ -101,9 +118,9 @@ jobs:
       - name: Bump patch version
         id: bump-version
         if: steps.check-modified.outputs.openapi_modified == '0' && steps.check-modified.outputs.asyncapi_modified == '0' && steps.check-modified.outputs.exec_modified == '0'
+        env:
+          CURRENT_VERSION: ${{ steps.current-versions.outputs.openapi_version }}
         run: |
-          CURRENT_VERSION="${{ steps.current-versions.outputs.openapi_version }}"
-
           # Parse version (assuming format: major.minor.patch)
           IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT_VERSION"
 
@@ -123,6 +140,8 @@ jobs:
 
       - name: Validate version consistency and progression (after manual changes)
         if: steps.check-modified.outputs.openapi_modified != '0' || steps.check-modified.outputs.asyncapi_modified != '0' || steps.check-modified.outputs.exec_modified != '0'
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           CURRENT_OPENAPI_VERSION=$(yq '.info.version' openapi-trading-v2.yaml)
           CURRENT_ASYNCAPI_VERSION=$(yq '.info.version' asyncapi-trading-v2.yaml)
@@ -141,7 +160,7 @@ jobs:
           echo "✅ Version consistency verified: $CURRENT_OPENAPI_VERSION"
           
           # Get the base branch commit to compare versions
-          BASE_SHA=$(git merge-base HEAD origin/${{ github.base_ref }})
+          BASE_SHA=$(git merge-base HEAD "origin/${BASE_REF}")
           
           # Get previous versions from base commit
           PREV_OPENAPI_VERSION=$(git show $BASE_SHA:openapi-trading-v2.yaml | yq '.info.version' 2>/dev/null || echo "unknown")
@@ -182,16 +201,28 @@ jobs:
 
       - name: Commit version bump
         if: steps.bump-version.outputs.new_version != ''
+        env:
+          NEW_VERSION: ${{ steps.bump-version.outputs.new_version }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
           git add openapi-trading-v2.yaml asyncapi-trading-v2.yaml asyncapi-exec-v2.yaml
-          git commit -m "chore: bump API specs version to ${{ steps.bump-version.outputs.new_version }}"
-          git push origin HEAD:${{ github.head_ref }}
+          git commit -m "chore: bump API specs version to ${NEW_VERSION}"
+          git push origin "HEAD:refs/heads/${HEAD_REF}"
 
       - name: Add comment to PR
         uses: actions/github-script@v7
         if: always()
+        env:
+          OPENAPI_MODIFIED: ${{ steps.check-modified.outputs.openapi_modified }}
+          ASYNCAPI_MODIFIED: ${{ steps.check-modified.outputs.asyncapi_modified }}
+          EXEC_MODIFIED: ${{ steps.check-modified.outputs.exec_modified }}
+          VERSIONS_MATCH: ${{ steps.check-consistency.outputs.versions_match }}
+          NEW_VERSION: ${{ steps.bump-version.outputs.new_version }}
+          OPENAPI_VERSION: ${{ steps.current-versions.outputs.openapi_version }}
+          ASYNCAPI_VERSION: ${{ steps.current-versions.outputs.asyncapi_version }}
+          EXEC_VERSION: ${{ steps.current-versions.outputs.exec_version }}
         with:
           script: |
             const { data: comments } = await github.rest.issues.listComments({
@@ -211,14 +242,15 @@ jobs:
               }
             }
             
-            const openApiModified = '${{ steps.check-modified.outputs.openapi_modified }}' !== '0';
-            const asyncApiModified = '${{ steps.check-modified.outputs.asyncapi_modified }}' !== '0';
-            const execModified = '${{ steps.check-modified.outputs.exec_modified }}' !== '0';
-            const versionsMatch = '${{ steps.check-consistency.outputs.versions_match }}' === 'true';
-            const newVersion = '${{ steps.bump-version.outputs.new_version }}';
-            const currentOpenApiVersion = '${{ steps.current-versions.outputs.openapi_version }}';
-            const currentAsyncApiVersion = '${{ steps.current-versions.outputs.asyncapi_version }}';
-            const currentExecVersion = '${{ steps.current-versions.outputs.exec_version }}';
+            const env = process.env;
+            const openApiModified = (env.OPENAPI_MODIFIED || '0') !== '0';
+            const asyncApiModified = (env.ASYNCAPI_MODIFIED || '0') !== '0';
+            const execModified = (env.EXEC_MODIFIED || '0') !== '0';
+            const versionsMatch = env.VERSIONS_MATCH === 'true';
+            const newVersion = env.NEW_VERSION || '';
+            const currentOpenApiVersion = env.OPENAPI_VERSION || '';
+            const currentAsyncApiVersion = env.ASYNCAPI_VERSION || '';
+            const currentExecVersion = env.EXEC_VERSION || '';
 
             let message = '🤖 **API Specs Version Check**\n\n';
 
