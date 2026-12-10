@@ -1386,9 +1386,9 @@ paths:
         - Leverage sets the account's initial margin requirement on that market: notional ÷
           leverage, or the market's own requirement if that is higher. The liquidation margin
           requirement and liquidation price do not change.
-        - Lowering leverage requires the account to stay at or above its initial margin
-          requirement; otherwise the API returns `ACCOUNT_BELOW_INITIAL_MARGIN_ERROR`. Raising
-          leverage or removing the setting is never refused for margin.
+        - Lowering leverage is refused with `ACCOUNT_BELOW_INITIAL_MARGIN_ERROR` if it would
+          take the account below its initial margin requirement. Raising leverage or removing
+          the setting is never refused for margin.
         - Open orders are not cancelled. An order that later fills at a size the account cannot
           support at the new leverage is cancelled instead (`RISK_CANCELLED`).
 
