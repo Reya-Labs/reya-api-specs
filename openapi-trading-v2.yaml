@@ -1422,8 +1422,8 @@ paths:
         - Signer: the account owner, or a wallet the owner granted trading permission (the
           permission that places orders). It must equal `signerWallet`.
         - `deadline`: Unix seconds, at most 300 seconds ahead. It is enforced on chain, so
-          the update must be applied before it. The payload has no nonce: it stays valid
-          until its deadline, so keep deadlines short.
+          the update must be applied at or before it. The payload has no nonce: it stays
+          valid until its deadline, so keep deadlines short.
         - Each signed payload is accepted once. A second submission of the same payload,
           by anyone, returns `LEVERAGE_UPDATE_ALREADY_SUBMITTED_ERROR`, including after the
           first was rejected on chain (for example with `ACCOUNT_BELOW_INITIAL_MARGIN_ERROR`).
@@ -1437,8 +1437,16 @@ paths:
         **Execution**
 
         - The API applies the update on chain and responds once the transaction is mined;
-          the response carries its `txHash`. Order checks use the new setting within
-          seconds.
+          the response carries its `txHash`. This can take up to about a minute: the API
+          waits up to 55 seconds for the transaction's receipt. Order checks use the new
+          setting within seconds.
+        - A request that gets no response (a timeout, a dropped connection, or an HTTP
+          error without an `error` code) may still be applied: treat it like
+          `ORDER_OUTCOME_UNKNOWN_ERROR`. Resending the same payload unchanged, before its
+          `deadline`, is safe, as the API relays it at most once. If the first request was
+          relayed, or is still being relayed, the resend returns
+          `LEVERAGE_UPDATE_ALREADY_SUBMITTED_ERROR`; check GET /wallet/{address}/leverages
+          before signing another update.
         - One update per account is processed at a time, and updates for an account are
           applied in the order the API accepts them. A request while another for the same
           account is pending, or while one whose outcome is unknown can still be applied
@@ -1901,14 +1909,16 @@ components:
           `postOnlyMode: SLIDE` if the request did not already use it, or change the post-only
           intent and re-sign. When `SLIDE` could not reprice the order, sending it again does not
           help while the book is unchanged.
-        - `LEVERAGE_NOT_ALLOWED_ERROR`: the account or market cannot take a leverage
-          setting, for example because the account has traded in another collateral pool.
-          Retrying unchanged does not help.
+        - `LEVERAGE_NOT_ALLOWED_ERROR`: the account or market cannot take the leverage
+          setting, for example a leverage below `maxLeverage` on a market outside the
+          collateral pool the account has traded in. Retrying unchanged does not help.
         - `LEVERAGE_UPDATE_IN_PROGRESS_ERROR`: another leverage update for the account is
           pending, or one whose outcome is unknown can still be applied (until its
           `deadline`, plus a minute). Check GET /wallet/{address}/leverages, then retry.
-        - `LEVERAGE_UPDATE_ALREADY_SUBMITTED_ERROR`: the signed leverage update was submitted
-          before; each signed payload is accepted once. Sign a new one.
+        - `LEVERAGE_UPDATE_ALREADY_SUBMITTED_ERROR`: the signed leverage update was relayed
+          before, or is being relayed; each signed payload is relayed at most once. Sign a
+          new one. If an earlier request with this payload got no response, check
+          GET /wallet/{address}/leverages first.
         - The `*_OTHER_ERROR` codes are operation-specific failures without a more specific
           code. Use `message` for display or troubleshooting; do not parse it as a stable
           machine-readable contract.
@@ -1996,6 +2006,8 @@ components:
           read data can lag. Executions correlate by order/fill IDs, not request nonces.
           Insufficient or ambiguous evidence remains unresolved. For `cancelAllAfter`,
           open orders do not establish whether a timer was armed, refreshed, or disarmed.
+          For `POST /updateLeverage`, the transaction was sent but its outcome was not
+          observed; that endpoint describes what to do.
 
         Permission errors such as `NOT_WHITELISTED_ERROR` and `ACCOUNT_SUSPENDED_ERROR` are
         not resolved by automatic retries. Contact support if an expected operation is
@@ -2009,7 +2021,9 @@ components:
         `RATE_LIMITED_ERROR` after at least `retryAfterMs`; retry `CAPACITY_LIMITED_ERROR`
         using backoff with jitter. Correct validation failures and re-sign where required.
         Reconcile order state before retrying an unanswered request, because a transport
-        timeout or disconnect does not establish that the request was rejected.
+        timeout or disconnect does not establish that the request was rejected. An
+        unanswered `POST /updateLeverage` can be resent unchanged before its `deadline`, as
+        that endpoint describes.
       content:
         application/json:
           schema:
