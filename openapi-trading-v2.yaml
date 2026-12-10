@@ -1018,10 +1018,7 @@ paths:
         - **Value:** `leverage` is what the account's initial margin uses on the market: its
           setting, capped at the market's current `maxLeverage`. If the market's maximum is
           lowered after the setting was saved, the cap applies; if it is raised again, the
-          saved setting applies again. The stored value is read back at the market's current
-          `imMultiplier`, so after governance changes the multiplier the leverage shown can
-          differ from the one set, and `initialMarginRequirement` may no longer equal
-          notional ÷ leverage.
+          saved setting applies again.
         - **Effect:** a setting raises only the initial margin requirement of that market
           (notional ÷ leverage). The liquidation margin requirement and liquidation price do
           not change. Positions also report their leverage in
