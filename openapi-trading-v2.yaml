@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Reya DEX Trading API v2
-  version: 3.7.20
+  version: 3.7.21
   contact:
     name: Reya Network
     url: https://reya.xyz
@@ -1004,6 +1004,38 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /wallet/{address}/leverages:
+    get:
+      summary: Get wallet leverage settings
+      description: |
+        Returns the leverage each of the wallet's perpetual accounts has set per market: one
+        row per account and market with a setting, ordered by account ID, then symbol.
+        `leverage` is the setting, capped at the market's current `maxLeverage`. A market
+        without a setting uses its `maxLeverage` (GET /perpMarketDefinitions).
+        POST /updateLeverage sets leverage and describes its effect.
+
+        Pass `accountId` to select one account; an `accountId` the wallet does not own returns
+        an empty list. A wallet with no accounts returns 400 `NO_ACCOUNTS_FOUND_ERROR`.
+      operationId: getWalletLeverages
+      tags:
+        - Wallet Data
+      parameters:
+        - $ref: '#/components/parameters/AddressParam'
+        - $ref: '#/components/parameters/AccountIdFilterParam'
+      responses:
+        '200':
+          description: Leverage settings
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WalletLeverage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /createOrder:
     post:
       summary: Create order
@@ -1341,6 +1373,48 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /updateLeverage:
+    post:
+      summary: Update leverage
+      description: |
+        Sets an account's leverage on one perpetual market. Read settings with
+        GET /v2/wallet/{address}/leverages.
+
+        `leverage` is a whole number from 1 to the market's `maxLeverage`; setting it to
+        `maxLeverage` removes the setting. Leverage sets only the account's initial margin
+        requirement on that market. Lowering it is refused with
+        `ACCOUNT_BELOW_INITIAL_MARGIN_ERROR` if it would take the account below that requirement.
+
+        Sign `SetAccountMarketCustomRisk(uint256 verifyingChainId,uint128 accountId,uint128 marketId,int64 customRisk,uint256 deadline)`
+        with the orders EIP-712 domain, as the account owner or a wallet with trading permission.
+        `deadline` is in Unix seconds, at most 300 seconds ahead. `customRisk` is 0 at
+        `maxLeverage`, otherwise `ceil(10^54 / (imMultiplierE18² × leverage²))`; for example,
+        `imMultiplier` 1.3 and `leverage` 10 give 5917159763313610.
+
+        The API responds once the update has taken effect (allow up to 60 seconds). A signed
+        update is applied at most once: resending it returns
+        `LEVERAGE_UPDATE_ALREADY_SUBMITTED_ERROR` if it was already accepted.
+      operationId: updateLeverage
+      tags:
+        - Order Entry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateLeverageRequest'
+      responses:
+        '200':
+          description: Leverage update response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpdateLeverageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
 components:
   parameters:
     AccountIdFilterParam:
@@ -1552,6 +1626,8 @@ components:
       $ref: './trading-schemas.json#/definitions/AccountSummary'
     PositionRisk:
       $ref: './trading-schemas.json#/definitions/PositionRisk'
+    WalletLeverage:
+      $ref: './trading-schemas.json#/definitions/WalletLeverage'
     TriggerOrderType:
       $ref: './trading-schemas.json#/definitions/TriggerOrderType'
     LimitOrderType:
@@ -1676,6 +1752,12 @@ components:
     CancelAllAfterResponse:
       $ref: './trading-schemas.json#/definitions/CancelAllAfterResponse'
 
+    UpdateLeverageRequest:
+      $ref: './trading-schemas.json#/definitions/UpdateLeverageRequest'
+
+    UpdateLeverageResponse:
+      $ref: './trading-schemas.json#/definitions/UpdateLeverageResponse'
+
     Depth:
       $ref: './trading-schemas.json#/definitions/Depth'
 
@@ -1737,6 +1819,11 @@ components:
           `postOnlyMode: SLIDE` if the request did not already use it, or change the post-only
           intent and re-sign. When `SLIDE` could not reprice the order, sending it again does not
           help while the book is unchanged.
+        - `LEVERAGE_NOT_ALLOWED_ERROR`: the account or market cannot take this leverage setting.
+        - `LEVERAGE_UPDATE_IN_PROGRESS_ERROR`: another leverage update for the account is still
+          being applied. Retry the same signed update.
+        - `LEVERAGE_UPDATE_ALREADY_SUBMITTED_ERROR`: this signed update was already accepted.
+          Check GET /v2/wallet/{address}/leverages for the result.
         - The `*_OTHER_ERROR` codes are operation-specific failures without a more specific
           code. Use `message` for display or troubleshooting; do not parse it as a stable
           machine-readable contract.
