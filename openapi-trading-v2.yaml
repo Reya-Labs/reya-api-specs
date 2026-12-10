@@ -792,8 +792,6 @@ paths:
         empty list. A wallet with no accounts returns 400 `NO_ACCOUNTS_FOUND_ERROR`.
         `lastTradeSequenceNumber` is the last execution each valued position includes, so a
         client can tell whether a valuation already reflects a fill it has seen.
-        `leverage` is the leverage the position's initial margin uses, as in
-        GET /wallet/{address}/leverages, or the market's `maxLeverage` without a setting.
 
         Positions are valued with the same inputs and freshness rules as
         GET /wallet/{address}/accountSummaries, and the request returns 503 rather than
@@ -1010,19 +1008,11 @@ paths:
     get:
       summary: Get wallet leverage settings
       description: |
-        Returns the leverage each of the wallet's perpetual accounts has set per market,
-        ordered by account ID, then symbol.
-
-        - **Rows:** one per account and market with a setting. A market without a row uses
-          the market's `maxLeverage` from GET /perpMarketDefinitions.
-        - **Value:** `leverage` is what the account's initial margin uses on the market: its
-          setting, capped at the market's current `maxLeverage`. If the market's maximum is
-          lowered after the setting was saved, the cap applies; if it is raised again, the
-          saved setting applies again.
-        - **Effect:** a setting raises only the initial margin requirement of that market
-          (notional ÷ leverage). The liquidation margin requirement and liquidation price do
-          not change. Positions also report their leverage in
-          GET /wallet/{address}/positionRisk.
+        Returns the leverage each of the wallet's perpetual accounts has set per market: one
+        row per account and market with a setting, ordered by account ID, then symbol.
+        `leverage` is the setting, capped at the market's current `maxLeverage`. A market
+        without a setting uses its `maxLeverage` (GET /perpMarketDefinitions).
+        POST /updateLeverage sets leverage and describes its effect.
 
         Pass `accountId` to select one account; an `accountId` the wallet does not own returns
         an empty list. A wallet with no accounts returns 400 `NO_ACCOUNTS_FOUND_ERROR`.
@@ -1387,100 +1377,58 @@ paths:
     post:
       summary: Update leverage
       description: |
-        Set an account's leverage on one perpetual market. The setting raises only that
-        market's initial margin requirement for the account (notional ÷ leverage); the
-        liquidation margin requirement and liquidation price do not change. Read the
-        account's settings with GET /wallet/{address}/leverages.
-
-        **Leverage and the signed value**
+        Sets an account's leverage on one perpetual market. Read settings with
+        GET /v2/wallet/{address}/leverages.
 
         - `leverage` is a whole number from 1 to the market's `maxLeverage`
-          (GET /perpMarketDefinitions). `maxLeverage` resets the account to the market's
-          default.
-        - The signature covers a risk value, `customRisk`, computed from `leverage` with
-          integers. Below `maxLeverage`:
-          `customRisk = ceil(10^54 / (imMultiplierE18² × leverage²))`, where
-          `imMultiplierE18` is the market's `imMultiplier` times 10^18 (`"1.3"` is
-          1300000000000000000). At `maxLeverage`, `customRisk` is 0 (the reset). For
-          example, `imMultiplier` `"1.3"` and `leverage` 10 sign `customRisk`
-          5917159763313610.
-        - The server computes the same value from the request and verifies the signature
-          against it, so a client that rounds differently gets
-          `UNAUTHORIZED_SIGNATURE_ERROR`.
+          (GET /perpMarketDefinitions). Setting leverage to the market's `maxLeverage` removes
+          the setting.
+        - Leverage sets the account's initial margin requirement on that market: notional ÷
+          leverage, or the market's own requirement if that is higher. The liquidation margin
+          requirement and liquidation price do not change.
+        - Lowering leverage requires the account to stay at or above its initial margin
+          requirement; otherwise the API returns `ACCOUNT_BELOW_INITIAL_MARGIN_ERROR`. Raising
+          leverage or removing the setting is never refused for margin.
+        - Open orders are not cancelled. An order that later fills at a size the account cannot
+          support at the new leverage is cancelled instead (`RISK_CANCELLED`).
 
         **Signature**
 
-        Sign the EIP-712 struct
-        `SetAccountMarketCustomRisk(uint256 verifyingChainId,uint128 accountId,uint128 marketId,int64 customRisk,uint256 deadline)`
-        with the domain `name` `"Reya"`, `version` `"1"` and `verifyingContract` the orders
-        gateway: the same domain as orders, without `chainId`. `verifyingChainId` is the
-        Reya chain ID and `marketId` the market's `marketId` from GET /perpMarketDefinitions.
+        Sign `SetAccountMarketCustomRisk(uint256 verifyingChainId,uint128 accountId,uint128 marketId,int64 customRisk,uint256 deadline)`
+        with the orders EIP-712 domain (`name` `"Reya"`, `version` `"1"`, the same
+        `verifyingContract`) without `chainId`, as the account owner or a wallet with trading
+        permission for it (`signerWallet`). `verifyingChainId` is the Reya chain ID, `marketId`
+        comes from GET /perpMarketDefinitions, and `deadline` is in Unix seconds, at most 300
+        seconds ahead.
 
-        - Signer: the account owner, or a wallet the owner granted trading permission (the
-          permission that places orders). It must equal `signerWallet`.
-        - `deadline`: Unix seconds, at most 300 seconds ahead. It is enforced on chain, so
-          the update must be applied at or before it. The payload has no nonce: it stays
-          valid until its deadline, so keep deadlines short.
-        - Each signed payload is accepted once. A second submission of the same payload,
-          by anyone, returns `LEVERAGE_UPDATE_ALREADY_SUBMITTED_ERROR`, including after the
-          first was rejected on chain (for example with `ACCOUNT_BELOW_INITIAL_MARGIN_ERROR`).
-          A request rejected before it is relayed (input validation, deadline, signature or
-          permission checks) does not use up the payload. To apply the same leverage again, sign a new payload with a new `deadline`.
-        - Retry by error code: a request that returns `SERVICE_UNAVAILABLE_ERROR` or
-          `LEVERAGE_UPDATE_IN_PROGRESS_ERROR` was not submitted and can be retried
-          unchanged. If that retry returns `LEVERAGE_UPDATE_ALREADY_SUBMITTED_ERROR`, the
-          payload could not be released for reuse; sign a new one with a new `deadline`.
+        `customRisk` is 0 at `maxLeverage`; otherwise it is the integer
+        `ceil(10^54 / (imMultiplierE18² × leverage²))`, where `imMultiplierE18` is the market's
+        `imMultiplier` times 10^18. For example, `imMultiplier` `"1.3"` and `leverage` 10 give
+        5917159763313610. Any other value fails with `UNAUTHORIZED_SIGNATURE_ERROR`.
 
-        **Execution**
+        **Response and retries**
 
-        - The API applies the update on chain and responds once the transaction is mined;
-          the response carries its `txHash`. This can take up to about a minute: the API
-          waits up to 55 seconds for the transaction's receipt. Order checks use the new
-          setting within seconds.
-        - A request that gets no response (a timeout, a dropped connection, or an HTTP
-          error without an `error` code) may still be applied: treat it like
-          `ORDER_OUTCOME_UNKNOWN_ERROR`. Resending the same payload unchanged, before its
-          `deadline`, is safe, as the API relays it at most once. If the first request was
-          relayed, or is still being relayed, the resend returns
-          `LEVERAGE_UPDATE_ALREADY_SUBMITTED_ERROR`; check GET /wallet/{address}/leverages
-          before signing another update.
-        - One update per account is processed at a time, and updates for an account are
-          applied in the order the API accepts them. A request while another for the same
-          account is pending, or while one whose outcome is unknown can still be applied
-          (until its `deadline`, plus a minute), returns
-          `LEVERAGE_UPDATE_IN_PROGRESS_ERROR`.
-        - An update that raises the market's initial margin requirement for the account (a
-          lower leverage than the one in effect) on a market the account has traded must
-          leave the account at or above its initial margin requirement; otherwise it returns
-          `ACCOUNT_BELOW_INITIAL_MARGIN_ERROR` and nothing changes. Raising leverage, a
-          reset, or a setting on a market the account has never traded is not
-          margin-checked.
+        The API responds once the update has taken effect. Allow up to 60 seconds for a
+        response. A signed update is applied at most once. Resending the same signed update is
+        safe: if it was already accepted, the API returns
+        `LEVERAGE_UPDATE_ALREADY_SUBMITTED_ERROR`. If a request gets no response, resend the
+        same signed update before its deadline, or check `GET /v2/wallet/{address}/leverages`.
 
-        **Errors**
-
-        - `INPUT_VALIDATION_ERROR`: a field is missing or malformed, `symbol` is not a
-          perpetual market, the account is not a perpetual account, or `leverage` is outside
-          [1, `maxLeverage`].
-        - `ORDER_DEADLINE_PASSED_ERROR`, `ORDER_DEADLINE_TOO_HIGH_ERROR`: `deadline` has
-          passed or is more than 300 seconds ahead. Re-sign.
-        - `UNAUTHORIZED_SIGNATURE_ERROR`: the signature does not recover to `signerWallet`
-          over the server-computed `customRisk`, or the signer may not trade for the
-          account.
-        - `LEVERAGE_UPDATE_ALREADY_SUBMITTED_ERROR`: this signed payload was submitted
-          before. Sign a new one to change leverage again.
-        - `LEVERAGE_NOT_ALLOWED_ERROR`: the account or market cannot take a leverage setting.
-        - `ACCOUNT_BELOW_INITIAL_MARGIN_ERROR`: the update raises the account's initial
-          margin requirement above what the account meets.
-        - `LEVERAGE_UPDATE_IN_PROGRESS_ERROR`: another update for the account is pending.
-          Retry after it completes.
-        - `SERVICE_DISABLED_ERROR`: leverage updates are currently disabled.
-        - `SERVICE_UNAVAILABLE_ERROR`: the update was not submitted. Retry after backing off.
-        - `ORDER_OUTCOME_UNKNOWN_ERROR`: the update was submitted but its outcome could not
-          be confirmed, and it may still be applied. Check GET /wallet/{address}/leverages
-          before signing another update. Until that update's `deadline` has passed (plus a
-          minute), further updates for the account return
-          `LEVERAGE_UPDATE_IN_PROGRESS_ERROR`.
-        - `UPDATE_LEVERAGE_OTHER_ERROR`: the update was rejected for another reason.
+        - `INPUT_VALIDATION_ERROR`, `ORDER_DEADLINE_PASSED_ERROR`,
+          `ORDER_DEADLINE_TOO_HIGH_ERROR`, `UNAUTHORIZED_SIGNATURE_ERROR`: correct the request
+          and re-sign.
+        - `ACCOUNT_BELOW_INITIAL_MARGIN_ERROR`: add margin or pick a higher leverage, then re-sign.
+        - `LEVERAGE_NOT_ALLOWED_ERROR`: the account or market cannot take this setting; do not
+          retry it unchanged.
+        - `LEVERAGE_UPDATE_IN_PROGRESS_ERROR`: another update for this account is still being
+          applied. Retry the same signed update.
+        - `LEVERAGE_UPDATE_ALREADY_SUBMITTED_ERROR`: check GET /v2/wallet/{address}/leverages for
+          the result; sign a new update to change leverage again.
+        - `SERVICE_UNAVAILABLE_ERROR`: not applied. Back off, then retry the same signed update.
+        - `ORDER_OUTCOME_UNKNOWN_ERROR`: the update may still take effect. Check
+          GET /v2/wallet/{address}/leverages before signing another.
+        - `SERVICE_DISABLED_ERROR`, `UPDATE_LEVERAGE_OTHER_ERROR`: not applied. Sign a new update
+          to try again later; contact support if it persists.
       operationId: updateLeverage
       tags:
         - Order Entry
@@ -1887,7 +1835,7 @@ components:
           stop this applies to both its armed phase and its fired child.
         - `SERVICE_DISABLED_ERROR`, `TRADING_HALTED_ERROR`: order entry is unavailable for
           the market, for example a `PREOPEN` one. Check the market's `status` before
-          submitting again. For `updateLeverage`, leverage updates are currently disabled.
+          submitting again.
         - `DUPLICATE_CLIENT_ORDER_ID_ERROR`: the client ID belongs to a live order.
           Reconcile that order before submitting another.
         - `ORDER_NOT_FOUND_ERROR`: the target order was not found. Refresh its state before
@@ -1906,16 +1854,8 @@ components:
           `postOnlyMode: SLIDE` if the request did not already use it, or change the post-only
           intent and re-sign. When `SLIDE` could not reprice the order, sending it again does not
           help while the book is unchanged.
-        - `LEVERAGE_NOT_ALLOWED_ERROR`: the account or market cannot take the leverage
-          setting, for example a leverage below `maxLeverage` on a market outside the
-          collateral pool the account has traded in. Retrying unchanged does not help.
-        - `LEVERAGE_UPDATE_IN_PROGRESS_ERROR`: another leverage update for the account is
-          pending, or one whose outcome is unknown can still be applied (until its
-          `deadline`, plus a minute). Check GET /wallet/{address}/leverages, then retry.
-        - `LEVERAGE_UPDATE_ALREADY_SUBMITTED_ERROR`: the signed leverage update was relayed
-          before, or is being relayed; each signed payload is relayed at most once. Sign a
-          new one. If an earlier request with this payload got no response, check
-          GET /wallet/{address}/leverages first.
+        - `LEVERAGE_NOT_ALLOWED_ERROR`, `LEVERAGE_UPDATE_IN_PROGRESS_ERROR`,
+          `LEVERAGE_UPDATE_ALREADY_SUBMITTED_ERROR`: see `POST /updateLeverage`.
         - The `*_OTHER_ERROR` codes are operation-specific failures without a more specific
           code. Use `message` for display or troubleshooting; do not parse it as a stable
           machine-readable contract.
@@ -1925,9 +1865,7 @@ components:
           liquidation-margin or balance conditions.
         - `ACCOUNT_BELOW_INITIAL_MARGIN_ERROR`: the proposed trade does not meet the
           account's initial-margin or collateral requirements. An account already below
-          initial margin may trade only when the trade improves its health. A leverage
-          update that raises the account's initial margin requirement must leave the
-          account at or above it.
+          initial margin may trade only when the trade improves its health.
         - `INSUFFICIENT_BALANCE_ERROR`: the account cannot fund the order.
         - `OPEN_INTEREST_CAP_ERROR`, `OPEN_INTEREST_BUDGET_ERROR`: the trade exceeds the
           market's available open-interest capacity.
@@ -1991,8 +1929,7 @@ components:
           the request (including a full outbound queue). Re-sign with a fresh nonce and
           resubmit, retaining the same `clientOrderId` when supplied. Back off while the
           service remains unavailable. An unchanged nonce may already be below the signer's
-          nonce floor because a later request was accepted. `POST /updateLeverage` signs no
-          nonce: retry it unchanged, as that endpoint describes.
+          nonce floor because a later request was accepted.
         - `ORDER_OUTCOME_UNKNOWN_ERROR`: the transport failed after the request may have
           reached the matching engine. The operation may have been applied. Reconcile open
           orders and executions before resubmitting; never replace an unresolved attempt
@@ -2003,8 +1940,6 @@ components:
           read data can lag. Executions correlate by order/fill IDs, not request nonces.
           Insufficient or ambiguous evidence remains unresolved. For `cancelAllAfter`,
           open orders do not establish whether a timer was armed, refreshed, or disarmed.
-          For `POST /updateLeverage`, the transaction was sent but its outcome was not
-          observed; that endpoint describes what to do.
 
         Permission errors such as `NOT_WHITELISTED_ERROR` and `ACCOUNT_SUSPENDED_ERROR` are
         not resolved by automatic retries. Contact support if an expected operation is
@@ -2012,15 +1947,13 @@ components:
 
         Retry policy: retry unchanged after a short delay for
         `CROSSING_ORDERS_TEMPORARILY_UNAVAILABLE_ERROR`; re-sign with a fresh nonce for
-        `SERVICE_UNAVAILABLE_ERROR`, except `POST /updateLeverage`, which signs no nonce
-        and is retried unchanged; reconcile first for
+        `SERVICE_UNAVAILABLE_ERROR`; reconcile first for
         `ORDER_OUTCOME_UNKNOWN_ERROR`; retry
         `RATE_LIMITED_ERROR` after at least `retryAfterMs`; retry `CAPACITY_LIMITED_ERROR`
         using backoff with jitter. Correct validation failures and re-sign where required.
         Reconcile order state before retrying an unanswered request, because a transport
-        timeout or disconnect does not establish that the request was rejected. An
-        unanswered `POST /updateLeverage` can be resent unchanged before its `deadline`, as
-        that endpoint describes.
+        timeout or disconnect does not establish that the request was rejected.
+        For `POST /updateLeverage`, that endpoint describes each code and how to retry.
       content:
         application/json:
           schema:
