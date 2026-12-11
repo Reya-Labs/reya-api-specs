@@ -763,11 +763,11 @@
           "$ref": "#/definitions/Symbol"
         },
         "leverage": {
-          "description": "The account's leverage setting on this market, capped at the market's current maxLeverage.",
-          "example": 10,
+          "description": "The account's leverage setting on this market, at most two decimal places, capped at the market's current maxLeverage.",
+          "example": "5.34",
           "allOf": [
             {
-              "$ref": "#/definitions/UnsignedInteger"
+              "$ref": "#/definitions/UnsignedDecimal"
             }
           ]
         }
@@ -896,11 +896,11 @@
           ]
         },
         "leverage": {
-          "description": "The account's leverage on this market: its setting (GET /wallet/{address}/leverages), capped at the market's maxLeverage, or maxLeverage without a setting.",
-          "example": 10,
+          "description": "The account's leverage on this market, at most two decimal places: its setting (GET /wallet/{address}/leverages), capped at the market's maxLeverage, or maxLeverage without a setting.",
+          "example": "10",
           "allOf": [
             {
-              "$ref": "#/definitions/UnsignedInteger"
+              "$ref": "#/definitions/UnsignedDecimal"
             }
           ]
         },
@@ -4044,10 +4044,10 @@
           "description": "Perpetual market symbol."
         },
         "leverage": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "Whole-number leverage from 1 to the market's `maxLeverage`. `maxLeverage` removes the setting.",
-          "example": 10
+          "type": "string",
+          "pattern": "^\\d+(\\.\\d{1,2})?$",
+          "description": "Leverage from 1 to the market's `maxLeverage`, with at most two decimal places. `maxLeverage` removes the setting.",
+          "example": "5.34"
         },
         "deadline": {
           "$ref": "#/definitions/UnsignedInteger",
@@ -4085,9 +4085,9 @@
           "$ref": "#/definitions/Symbol"
         },
         "leverage": {
-          "$ref": "#/definitions/UnsignedInteger",
-          "description": "The leverage now set; the market's `maxLeverage` if the setting was removed.",
-          "example": 10
+          "$ref": "#/definitions/UnsignedDecimal",
+          "description": "The leverage now set, at most two decimal places; the market's `maxLeverage` if the setting was removed.",
+          "example": "5.34"
         },
         "txHash": {
           "type": "string",
