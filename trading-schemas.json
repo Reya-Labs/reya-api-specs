@@ -40,6 +40,13 @@
       "pattern": "^-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?$",
       "example": "43000.00"
     },
+    "Leverage": {
+      "title": "Leverage",
+      "type": "string",
+      "pattern": "^[1-9]\\d*(\\.\\d{1,2})?$",
+      "description": "Leverage as a decimal string: at least 1, with at most two decimal places.",
+      "example": "5.34"
+    },
     "PriceValue": {
       "title": "PriceValue",
       "$ref": "#/definitions/SignedDecimal"
@@ -763,11 +770,11 @@
           "$ref": "#/definitions/Symbol"
         },
         "leverage": {
-          "description": "The account's leverage setting on this market, at most two decimal places, capped at the market's current maxLeverage.",
+          "description": "The account's leverage setting on this market, capped at the market's current maxLeverage.",
           "example": "5.34",
           "allOf": [
             {
-              "$ref": "#/definitions/UnsignedDecimal"
+              "$ref": "#/definitions/Leverage"
             }
           ]
         }
@@ -896,11 +903,11 @@
           ]
         },
         "leverage": {
-          "description": "The account's leverage on this market, at most two decimal places: its setting (GET /wallet/{address}/leverages), capped at the market's maxLeverage, or maxLeverage without a setting.",
+          "description": "The account's leverage on this market: its setting (GET /wallet/{address}/leverages), capped at the market's maxLeverage, or maxLeverage without a setting.",
           "example": "10",
           "allOf": [
             {
-              "$ref": "#/definitions/UnsignedDecimal"
+              "$ref": "#/definitions/Leverage"
             }
           ]
         },
@@ -4044,8 +4051,7 @@
           "description": "Perpetual market symbol."
         },
         "leverage": {
-          "type": "string",
-          "pattern": "^\\d+(\\.\\d{1,2})?$",
+          "$ref": "#/definitions/Leverage",
           "description": "Leverage from 1 to the market's `maxLeverage`, with at most two decimal places. `maxLeverage` removes the setting.",
           "example": "5.34"
         },
@@ -4085,8 +4091,8 @@
           "$ref": "#/definitions/Symbol"
         },
         "leverage": {
-          "$ref": "#/definitions/UnsignedDecimal",
-          "description": "The leverage now set, at most two decimal places; the market's `maxLeverage` if the setting was removed.",
+          "$ref": "#/definitions/Leverage",
+          "description": "The leverage now set; the market's `maxLeverage` if the setting was removed.",
           "example": "5.34"
         },
         "txHash": {
