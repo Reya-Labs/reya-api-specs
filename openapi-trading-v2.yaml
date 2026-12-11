@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Reya DEX Trading API v2
-  version: 3.7.21
+  version: '3.7.21'
   contact:
     name: Reya Network
     url: https://reya.xyz
@@ -1010,8 +1010,9 @@ paths:
       description: |
         Returns the leverage each of the wallet's perpetual accounts has set per market: one
         row per account and market with a setting, ordered by account ID, then symbol.
-        `leverage` is the setting, capped at the market's current `maxLeverage`. A market
-        without a setting uses its `maxLeverage` (GET /perpMarketDefinitions).
+        `leverage` is the setting, a decimal string with at most two decimal places, capped at
+        the market's current `maxLeverage`. A market without a setting uses its `maxLeverage`
+        (GET /perpMarketDefinitions).
         POST /updateLeverage sets leverage and describes its effect.
 
         Pass `accountId` to select one account; an `accountId` the wallet does not own returns
@@ -1380,16 +1381,17 @@ paths:
         Sets an account's leverage on one perpetual market. Read settings with
         GET /v2/wallet/{address}/leverages.
 
-        `leverage` is a whole number from 1 to the market's `maxLeverage`; setting it to
-        `maxLeverage` removes the setting. Leverage sets only the account's initial margin
+        `leverage` is a decimal string from 1 to the market's `maxLeverage` with at most two
+        decimal places, such as `"5.34"`; setting it to `maxLeverage` removes the setting. Leverage sets only the account's initial margin
         requirement on that market. Lowering it is refused with
         `ACCOUNT_BELOW_INITIAL_MARGIN_ERROR` if it would take the account below that requirement.
 
         Sign `SetAccountMarketCustomRisk(uint256 verifyingChainId,uint128 accountId,uint128 marketId,int64 customRisk,uint256 deadline)`
         with the orders EIP-712 domain, as the account owner or a wallet with trading permission.
         `deadline` is in Unix seconds, at most 300 seconds ahead. `customRisk` is 0 at
-        `maxLeverage`, otherwise `ceil(10^54 / (imMultiplierE18² × leverage²))`; for example,
-        `imMultiplier` 1.3 and `leverage` 10 give 5917159763313610.
+        `maxLeverage`, otherwise `ceil(10^58 / (imMultiplierE18² × (100 × leverage)²))`; for
+        example, `imMultiplier` 1.3 gives 5917159763313610 for `leverage` 10 and
+        20750605855439162 for 5.34.
 
         The API responds once the update has taken effect (allow up to 60 seconds). A signed
         update is applied at most once: resending it returns
