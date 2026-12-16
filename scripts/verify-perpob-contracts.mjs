@@ -396,4 +396,83 @@ for (const code of ['TRIGGER_IOC_MUST_NOT_EXPIRE_ERROR', 'TRIGGER_LIMIT_OUTSIDE_
   );
 }
 
+// ── RPI orders (3.8.0) ──────────────────────────────────────────────────────
+// Names are binding for the off-chain API and the SDKs; pin each one so a
+// merge that drops a field fails here instead of in a regenerated client.
+const defs = tradingSchemas.definitions;
+for (const [schema, field] of [
+  ['CreateOrderRequest', 'rpi'],
+  ['Order', 'rpi'],
+  ['Fill', 'isRpi'],
+  ['PerpExecution', 'isRpi'],
+  ['Account', 'rpiEligible'],
+  ['Account', 'rpiIneligibleReason'],
+  ['MarketDefinition', 'rpiEnabled'],
+]) {
+  assert.ok(defs[schema].properties[field], `${schema}.${field} must stay published`);
+  assert.ok(
+    !(defs[schema].required ?? []).includes(field),
+    `${schema}.${field} must stay optional for older servers`,
+  );
+}
+assert.ok(
+  defs.LimitModifyOrderRequest.allOf[1].properties.rpi,
+  'LimitModifyOrderRequest.rpi must stay published (restated immutable)',
+);
+assert.deepEqual(defs.RpiIneligibleReason.enum, [
+  'MARKET_MAKER',
+  'RATE_LIMIT_PROFILE',
+  'MARKOUT',
+  'OPS',
+]);
+for (const code of [
+  'RPI_NOT_PERMITTED_ERROR',
+  'RPI_MARKET_DISABLED_ERROR',
+  'INVALID_RPI_ERROR',
+]) {
+  assert.ok(requestErrorCodes.includes(code), `RequestErrorCode must publish ${code}`);
+  assert.ok(badRequest.includes(code), `BadRequest must document ${code}`);
+}
+assert.ok(defs.CancelReason.enum.includes('RPI_DISABLED'));
+assert.ok(
+  yamlBlock(openApi, '  - name: Order Entry').includes('`RPI_DISABLED`'),
+  'Cancellation reasons must document RPI_DISABLED',
+);
+assert.deepEqual(defs.RpiLevel.required, ['px', 'qty', 'rpiQty']);
+const depthRpiSnapshot = defs.DepthRpiSnapshot.allOf[1];
+const depthRpiUpdate = defs.DepthRpiUpdate.allOf[1];
+assert.deepEqual(defs.DepthRpiUpdate.allOf[2], depthUpdateConstraint);
+for (const side of ['bids', 'asks']) {
+  assert.equal(depthRpiSnapshot.properties[side].maxItems, 1000);
+  assert.equal(depthRpiSnapshot.properties[side].items.$ref, '#/definitions/RpiLevel');
+  assert.equal(depthRpiUpdate.properties[side].maxItems, undefined);
+  assert.equal(depthRpiUpdate.properties[side].items.$ref, '#/definitions/RpiLevel');
+}
+const marketDepthRpiOperation = yamlBlock(openApi, '  /market/{symbol}/depthRpi:');
+for (const expected of [
+  "$ref: '#/components/schemas/DepthRpiSnapshot'",
+  "$ref: '#/components/parameters/DepthLimitParam'",
+  "'503':",
+  'operationId: getMarketDepthRpi',
+]) {
+  assert.ok(marketDepthRpiOperation.includes(expected), `depthRpi must include ${expected}`);
+}
+const marketDepthRpiChannel = yamlBlock(infoAsyncApi, '  marketDepthRpi:');
+for (const expected of [
+  'address: /v2/market/{symbol}/depthRpi',
+  'marketDepthRpiSubscribed:',
+  'marketDepthRpiUpdate:',
+]) {
+  assert.ok(marketDepthRpiChannel.includes(expected), `marketDepthRpi must include ${expected}`);
+}
+assert.ok(
+  yamlBlock(infoAsyncApi, '    MarketDepthRpiUpdateBody:').includes(
+    "$ref: './trading-schemas.json#/definitions/DepthRpiUpdate'",
+  ),
+);
+assert.ok(
+  yamlBlock(infoAsyncApi, '    WebSocketDepthRpiSnapshot:').includes('maxItems: 100'),
+  'WebSocket RPI depth snapshot must be capped at 100 levels',
+);
+
 console.log('Perp OB REST and AsyncAPI contract assertions passed.');

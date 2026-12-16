@@ -2861,7 +2861,7 @@
         "MARKOUT",
         "OPS"
       ],
-      "description": "Why an account's taker orders cannot trade against RPI liquidity. `MARKET_MAKER`: the account is a market-maker account; market makers provide RPI liquidity and cannot take it. `RATE_LIMIT_PROFILE`: the account has a custom rate-limit profile, which marks professional trading. `MARKOUT`: the account's owner was made ineligible automatically because its recent taker fills were consistently informed (the price kept moving in its favour shortly after it traded); this ineligibility expires and is evaluated again. `OPS`: Reya made the account ineligible. When more than one applies, the first in this list is reported.",
+      "description": "Why an account's taker orders cannot trade against RPI liquidity. `MARKET_MAKER`: the account is a market-maker account; market makers provide RPI liquidity and cannot take it. `RATE_LIMIT_PROFILE`: the account has a custom rate-limit profile; accounts with custom rate limits are treated as professional traders. `MARKOUT`: the account's owner was made ineligible automatically because its recent taker fills were consistently informed (the price kept moving in its favour shortly after it traded); this ineligibility expires and is evaluated again. `OPS`: Reya made the account ineligible. When more than one applies, the first in this list is reported.",
       "example": "MARKET_MAKER"
     },
     "AssetDefinition": {

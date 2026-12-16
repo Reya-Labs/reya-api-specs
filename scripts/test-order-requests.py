@@ -75,6 +75,71 @@ class OrderRequestsTest(unittest.TestCase):
                 self.assertFalse(validator.is_valid({**payload, "orderType": "UNKNOWN"}))
 
 
+class RpiOrderRequestsTest(unittest.TestCase):
+    """RPI orders (3.8.0): `rpi: true` only on post-only LIMIT GTC/GTT, REJECT mode."""
+
+    def validator(self, operation):
+        return Draft7Validator({**SCHEMA, "$ref": f"#/definitions/{operation}OrderRequest"})
+
+    def rpi_limit(self, operation, tif="GTC"):
+        payload = OrderRequestsTest.payload(None, operation, "LIMIT", tif)
+        if operation == "Create":
+            payload.pop("reduceOnly")
+        return {**payload, "postOnly": True, "rpi": True}
+
+    def test_valid_rpi_limits(self):
+        for operation in ("Create", "Modify"):
+            validator = self.validator(operation)
+            for tif in ("GTC", "GTT"):
+                payload = self.rpi_limit(operation, tif)
+                with self.subTest(operation=operation, tif=tif):
+                    validator.validate(payload)
+                    validator.validate({**payload, "postOnlyMode": "REJECT"})
+                    validator.validate({**payload, "rpi": False, "postOnly": False})
+
+    def test_invalid_rpi_shapes(self):
+        for operation in ("Create", "Modify"):
+            validator = self.validator(operation)
+            payload = self.rpi_limit(operation)
+            for change in (
+                {"postOnly": False},
+                {"postOnlyMode": "SLIDE"},
+                {"timeInForce": "IOC"},
+                {"reduceOnly": True},
+                {"rpi": "true"},
+            ):
+                with self.subTest(operation=operation, change=change):
+                    self.assertFalse(validator.is_valid({**payload, **change}))
+            if operation == "Create":
+                no_post_only = {k: v for k, v in payload.items() if k != "postOnly"}
+                self.assertFalse(validator.is_valid(no_post_only))
+
+    def test_triggers_never_rpi(self):
+        for operation in ("Create", "Modify"):
+            validator = self.validator(operation)
+            for order_type in ("STOP_LOSS", "TAKE_PROFIT"):
+                payload = OrderRequestsTest.payload(None, operation, order_type)
+                with self.subTest(operation=operation, order_type=order_type):
+                    validator.validate({**payload, "rpi": False})
+                    self.assertFalse(validator.is_valid({**payload, "rpi": True}))
+
+    def test_rpi_errors_and_cancel_reason_published(self):
+        errors = SCHEMA["definitions"]["RequestErrorCode"]["enum"]
+        for code in ("RPI_NOT_PERMITTED_ERROR", "RPI_MARKET_DISABLED_ERROR", "INVALID_RPI_ERROR"):
+            self.assertIn(code, errors)
+        self.assertIn("RPI_DISABLED", SCHEMA["definitions"]["CancelReason"]["enum"])
+
+    def test_rpi_depth_levels(self):
+        snapshot = Draft7Validator({**SCHEMA, "$ref": "#/definitions/DepthRpiSnapshot"})
+        update = Draft7Validator({**SCHEMA, "$ref": "#/definitions/DepthRpiUpdate"})
+        level = {"px": "100.5", "qty": "3", "rpiQty": "1"}
+        base = {"symbol": "ETHRUSDPERP", "updatedAt": 1747927809946}
+        snapshot.validate({**base, "type": "SNAPSHOT", "bids": [level], "asks": []})
+        update.validate({**base, "type": "UPDATE", "bids": [], "asks": [{**level, "qty": "0", "rpiQty": "0"}]})
+        self.assertFalse(update.is_valid({**base, "type": "UPDATE", "bids": [], "asks": []}))
+        self.assertFalse(snapshot.is_valid({**base, "type": "SNAPSHOT", "bids": [{"px": "1", "qty": "1"}], "asks": []}))
+
+
 class TransportErrorsTest(unittest.TestCase):
     def test_transport_errors_and_removed_codes(self):
         validator = Draft7Validator({**SCHEMA, "$ref": "#/definitions/RequestError"})
