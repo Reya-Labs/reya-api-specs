@@ -234,8 +234,12 @@ channels:
       that price changing, when a move of the public best bid or ask hides or reveals a
       crossed RPI level.
 
-      On a market whose `rpiEnabled` is `false`, every `rpiQty` is `0` and the levels match
-      `marketDepth`.
+      On a market whose `rpiEnabled` is `false`, and on any spot market, every `rpiQty` is `0`
+      and the levels match `marketDepth`.
+
+      A `PREOPEN` perp market can be subscribed to before launch, as with `marketDepth`: its
+      `SNAPSHOT` is an empty book, and `UPDATE` frames follow on the same subscription once it
+      opens for trading.
 
       For disconnect codes and resubscription recovery, see Connection lifecycle and recovery
       in the streaming API overview.

@@ -1204,7 +1204,9 @@ paths:
           `true` in `GET /v2/perpMarketDefinitions`; otherwise `RPI_MARKET_DISABLED_ERROR`.
         - Shape: a `LIMIT` order, `timeInForce` GTC or GTT, `postOnly: true`, `postOnlyMode`
           omitted or `REJECT`, and not reduce-only. Anything else, including a
-          `STOP_LOSS`/`TAKE_PROFIT`, IOC or `SLIDE`, returns `INVALID_RPI_ERROR`.
+          `STOP_LOSS`/`TAKE_PROFIT`, IOC or `SLIDE`, returns `INVALID_RPI_ERROR`, or
+          `INPUT_VALIDATION_ERROR` when the request also breaks a general order rule (for
+          example `reduceOnly` on GTC or GTT, or `postOnly` on IOC).
         - No crossing or locking: an RPI order is rejected with `POST_ONLY_WOULD_CROSS_ERROR` if
           its price would reach the best opposite price of either the public book or the RPI
           book. A buy must be strictly below both best asks, a sell strictly above both best
@@ -1949,8 +1951,9 @@ components:
           intent and re-sign. When `SLIDE` could not reprice the order, sending it again does not
           help while the book is unchanged.
         - `INVALID_RPI_ERROR`: an `rpi: true` order is not a post-only `LIMIT` GTC or GTT order
-          with `postOnlyMode` omitted or `REJECT`, or it is reduce-only. Correct the order and
-          re-sign. See `POST /v2/createOrder`, RPI orders.
+          with `postOnlyMode` omitted or `REJECT`. A request that also breaks a general order
+          rule gets `INPUT_VALIDATION_ERROR` instead. Correct the order and re-sign. See
+          `POST /v2/createOrder`, RPI orders.
         - `RPI_NOT_PERMITTED_ERROR`: the account may not place RPI orders; only market-maker
           accounts can. Send the order without `rpi`, or contact Reya.
         - `RPI_MARKET_DISABLED_ERROR`: RPI orders are not enabled on this market, or RPI order

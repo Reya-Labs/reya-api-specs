@@ -13,7 +13,8 @@ class OrderRequestsTest(unittest.TestCase):
     def validator(self, operation):
         return Draft7Validator({**SCHEMA, "$ref": f"#/definitions/{operation}OrderRequest"})
 
-    def payload(self, operation, order_type="STOP_LOSS", tif="GTC"):
+    @staticmethod
+    def payload(operation, order_type="STOP_LOSS", tif="GTC"):
         result = dict(
             exchangeId=1, symbol="ETHRUSDPERP", accountId=123,
             isBuy=False, limitPx="2490", orderType=order_type, timeInForce=tif,
@@ -82,7 +83,7 @@ class RpiOrderRequestsTest(unittest.TestCase):
         return Draft7Validator({**SCHEMA, "$ref": f"#/definitions/{operation}OrderRequest"})
 
     def rpi_limit(self, operation, tif="GTC"):
-        payload = OrderRequestsTest.payload(None, operation, "LIMIT", tif)
+        payload = OrderRequestsTest.payload(operation, "LIMIT", tif)
         if operation == "Create":
             payload.pop("reduceOnly")
         return {**payload, "postOnly": True, "rpi": True}
@@ -118,7 +119,7 @@ class RpiOrderRequestsTest(unittest.TestCase):
         for operation in ("Create", "Modify"):
             validator = self.validator(operation)
             for order_type in ("STOP_LOSS", "TAKE_PROFIT"):
-                payload = OrderRequestsTest.payload(None, operation, order_type)
+                payload = OrderRequestsTest.payload(operation, order_type)
                 with self.subTest(operation=operation, order_type=order_type):
                     validator.validate({**payload, "rpi": False})
                     self.assertFalse(validator.is_valid({**payload, "rpi": True}))
