@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Reya DEX Trading API v2
-  version: '3.7.21'
+  version: '3.8.0'
   contact:
     name: Reya Network
     url: https://reya.xyz
@@ -364,6 +364,69 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /market/{symbol}/depthRpi:
+    get:
+      summary: Get RPI market depth snapshot
+      description: |
+        Returns an L2 snapshot of the market's RPI depth view: the public order book merged
+        with the market's RPI book, which is what an RPI-eligible taker can trade against.
+        See `POST /v2/createOrder`, RPI orders, for what RPI orders are and who can trade
+        against them. `GET /v2/market/{symbol}/depth` never includes RPI orders.
+
+        Each level is an `RpiLevel`: `qty` is the total at that price (public orders plus RPI
+        orders) and `rpiQty` is the RPI part of it, `0` when the level holds only public
+        orders.
+
+        **Crossed RPI levels are hidden.** An order from an account that is not RPI-eligible
+        never trades against RPI orders, so it can come to rest at a price through an RPI
+        quote. The view leaves out the RPI part of any bid level at or above the public best
+        ask and of any ask level at or below the public best bid; a level left with no public
+        quantity is omitted. Such RPI orders stay in the book and become visible again when
+        the public book moves away.
+
+        A market whose `rpiEnabled` is `false`, and any spot market, has no RPI liquidity:
+        every `rpiQty` is `0` and the levels match `GET /v2/market/{symbol}/depth`.
+
+        Level counts and errors match `GET /v2/market/{symbol}/depth`. By default the top 100
+        aggregated price levels per side are returned; the optional `limit` query parameter
+        requests between 1 and 1,000. Values above 1,000 are clamped to 1,000; other
+        out-of-contract values fall back to the default of 100. Hidden crossed RPI quantity
+        does not count toward the limit.
+
+        Returns HTTP 503 with `SERVICE_UNAVAILABLE_ERROR` while this server's depth mirror
+        is bootstrapping or cannot decode the market-data feed. A cached book is not served
+        during that condition. Retry the same read after backing off; no signing nonce is
+        involved. Other API routes remain available, and depth reads resume after recovery.
+
+        Also available as the WebSocket channel `/v2/market/{symbol}/depthRpi`
+        (`marketDepthRpi`).
+      operationId: getMarketDepthRpi
+      tags:
+        - Market Data
+      parameters:
+        - $ref: '#/components/parameters/SymbolParam'
+        - $ref: '#/components/parameters/DepthLimitParam'
+      responses:
+        '200':
+          description: RPI depth snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepthRpiSnapshot'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          description: The local market-depth mirror is temporarily unavailable. Retry after backing off.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestError'
+              example:
+                error: SERVICE_UNAVAILABLE_ERROR
+                message: Market depth is temporarily unavailable; retry after backing off
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /market/{symbol}/spotExecutions:
     get:
       summary: Get spot executions for market
@@ -547,6 +610,10 @@ paths:
   /wallet/{address}/accounts:
     get:
       summary: Get wallet accounts
+      description: |
+        Returns the wallet's accounts. Each account carries `rpiEligible`: whether its taker
+        orders can trade against RPI liquidity, and `rpiIneligibleReason` when they cannot.
+        See `POST /v2/createOrder`, RPI orders.
       operationId: getWalletAccounts
       tags:
         - Wallet Data
@@ -1126,6 +1193,49 @@ paths:
         Example: tick 0.01, best bid 99.95, best ask 100.00. A post-only buy at 100.03 with
         `SLIDE` rests at 99.99: `limitPx` 99.99, `signedLimitPx` 100.03.
 
+        **RPI orders.** An RPI (Retail Price Improvement) order, sent with `rpi: true`, is a
+        post-only quote that only RPI-eligible takers can trade against. It lets a market maker
+        quote a better price to retail flow without offering it to every taker. `rpi` is not
+        part of the signed order: on-chain, an RPI fill settles as an ordinary post-only maker
+        fill.
+
+        - Who may place one: market-maker accounts only; any other account gets
+          `RPI_NOT_PERMITTED_ERROR`. The market must be a perp market whose `rpiEnabled` is
+          `true` in `GET /v2/perpMarketDefinitions`; otherwise `RPI_MARKET_DISABLED_ERROR`.
+        - Shape: a `LIMIT` order, `timeInForce` GTC or GTT, `postOnly: true`, `postOnlyMode`
+          omitted or `REJECT`, and not reduce-only. Anything else, including a
+          `STOP_LOSS`/`TAKE_PROFIT`, IOC or `SLIDE`, returns `INVALID_RPI_ERROR`.
+        - No crossing or locking: an RPI order is rejected with `POST_ONLY_WOULD_CROSS_ERROR` if
+          its price would reach the best opposite price of either the public book or the RPI
+          book. A buy must be strictly below both best asks, a sell strictly above both best
+          bids. An RPI order may join the public best price on its own side.
+        - Where it rests: in the market's RPI book, separate from the public book. RPI orders are
+          not included in `GET /v2/market/{symbol}/depth`, the `marketDepth` channel or the best
+          bid and offer, and do not affect the mark price or funding. `GET
+          /v2/market/{symbol}/depthRpi` and the `marketDepthRpi` channel show them.
+        - Who can trade against it: only taker orders from RPI-eligible accounts (see
+          `rpiEligible` on `GET /v2/wallet/{address}/accounts`). An account is eligible unless
+          it is a market-maker account, has a custom rate-limit profile, or Reya has made it
+          ineligible, for example because its taker flow is consistently informed. New
+          accounts are eligible. A fired stop-loss or take-profit child is eligible when its
+          account is.
+        - Priority: an eligible taker trades against both books, best price first. At the same
+          price, public orders fill before RPI orders, each in time order. Fills are at the
+          maker's price, as always. A taker that is not eligible never reaches RPI orders: its
+          order matches the public book exactly as it would if no RPI orders existed, and can
+          come to rest at a price through an RPI quote.
+        - Taker delay: for an eligible taker, an order that would trade against RPI orders
+          takes liquidity, so the same short delay before the book applies to it as to any
+          order that would take liquidity.
+        - Limits and cancels: RPI orders count toward the open-order count and notional limits
+          and the placement rate limit like any other order. `cancelOrder`, `cancelAll` and
+          cancel-all-after include them.
+        - If RPI orders are switched off for a market, its resting RPI orders are cancelled
+          with `cancelReason: RPI_DISABLED`.
+        - `rpi` cannot change: `modifyOrder` must restate it (see `POST /v2/modifyOrder`).
+          Orders report it as `rpi` on `orderChanges`, `openOrders` and `orderHistory`; fills
+          against an RPI order carry `isRpi: true`.
+
         Also available on the order-entry WebSocket (`asyncapi-exec-v2.yaml`, `createOrder`).
 
         **Responses and fill correlation**
@@ -1178,7 +1288,7 @@ paths:
 
         | Order class | Modifiable fields | Requirements |
         | --- | --- | --- |
-        | `LIMIT` | `limitPx`, `qty`, `postOnly`, `postOnlyMode`, `expiresAfter` | Omit `triggerPx`. Send total `qty`, strictly greater than `cumQty`; otherwise `MODIFY_QTY_BELOW_FILLED_ERROR`. |
+        | `LIMIT` | `limitPx`, `qty`, `postOnly`, `postOnlyMode`, `expiresAfter` | Omit `triggerPx`. Send total `qty`, strictly greater than `cumQty`; otherwise `MODIFY_QTY_BELOW_FILLED_ERROR`. Restate `rpi`. |
         | Armed `STOP_LOSS` / `TAKE_PROFIT` | `limitPx`, `triggerPx` | Send `triggerPx`; omit `qty` and sign the full-position sentinel `±int256.max`, with sign from `isBuy`. Omit `reduceOnly`, `postOnly` and `postOnlyMode`; sign `reduceOnly` and `postOnly` as `false`. Supplied flags, including `false`, are rejected. |
 
         `exchangeId`, `isBuy`, `orderType`, `timeInForce`, `clientOrderId`,
@@ -1187,6 +1297,14 @@ paths:
         before signature verification and engine submission, and must omit `postOnlyMode`. A mismatch returns
         `INPUT_VALIDATION_ERROR`. For all order classes, omit `expiresAfter` for GTC/IOC;
         GTT requires a future expiry strictly greater than `deadline`.
+
+        `rpi` is immutable too. A LIMIT modification restates it: `true` for an RPI order.
+        Omitted means `false`, not the resting order's value, so modifying an RPI order without
+        `rpi: true` returns `INPUT_VALIDATION_ERROR` and leaves the order unchanged. An order
+        cannot be moved between the public and RPI books; cancel it and create a new one.
+        A modified RPI order stays in the RPI book and must meet the RPI order rules again,
+        including no crossing or locking either book (`POST_ONLY_WOULD_CROSS_ERROR`). Triggers
+        omit `rpi` or send `false`.
 
         Only armed stops (`triggered: false`) can be modified; fired children are
         cancel-only. A stop's `timeInForce` and shared `expiresAfter` cannot change:
@@ -1769,6 +1887,15 @@ components:
     DepthSnapshot:
       $ref: './trading-schemas.json#/definitions/DepthSnapshot'
 
+    RpiLevel:
+      $ref: './trading-schemas.json#/definitions/RpiLevel'
+
+    DepthRpiSnapshot:
+      $ref: './trading-schemas.json#/definitions/DepthRpiSnapshot'
+
+    RpiIneligibleReason:
+      $ref: './trading-schemas.json#/definitions/RpiIneligibleReason'
+
   responses:
     BadRequest:
       description: |
@@ -1821,6 +1948,14 @@ components:
           `postOnlyMode: SLIDE` if the request did not already use it, or change the post-only
           intent and re-sign. When `SLIDE` could not reprice the order, sending it again does not
           help while the book is unchanged.
+        - `INVALID_RPI_ERROR`: an `rpi: true` order is not a post-only `LIMIT` GTC or GTT order
+          with `postOnlyMode` omitted or `REJECT`, or it is reduce-only. Correct the order and
+          re-sign. See `POST /v2/createOrder`, RPI orders.
+        - `RPI_NOT_PERMITTED_ERROR`: the account may not place RPI orders; only market-maker
+          accounts can. Send the order without `rpi`, or contact Reya.
+        - `RPI_MARKET_DISABLED_ERROR`: RPI orders are not enabled on this market, or RPI order
+          entry is turned off. Check the market's `rpiEnabled`; retrying unchanged does not help
+          until it is `true`.
         - `LEVERAGE_NOT_ALLOWED_ERROR`: the account or market cannot take this leverage setting.
         - `LEVERAGE_UPDATE_IN_PROGRESS_ERROR`: another leverage update for the account is still
           being applied. Retry the same signed update.
@@ -2021,6 +2156,10 @@ tags:
       - `PARTIAL_FILL`: the unfilled quantity was cancelled. Check `cumQty` for the
         quantity filled, which can be zero. You can place a new order for the remaining
         quantity.
+      - `RPI_DISABLED`: RPI orders were switched off for the market, and the resting RPI order
+        was cancelled. Delivered on `walletOrderChanges`, with any previous fills preserved.
+        New RPI orders on the market return `RPI_MARKET_DISABLED_ERROR` until it is switched
+        on again (`rpiEnabled`).
 
       A GTT stop or its resting child can be cancelled with `GTT_EXPIRED` before the
       signed `expiresAfter` to allow settlement. Explicit `cancelAll` includes fired

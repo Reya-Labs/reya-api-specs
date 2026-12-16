@@ -109,7 +109,10 @@
         "LEVERAGE_UPDATE_ALREADY_SUBMITTED_ERROR",
         "LEVERAGE_UPDATE_IN_PROGRESS_ERROR",
         "LEVERAGE_NOT_ALLOWED_ERROR",
-        "UPDATE_LEVERAGE_OTHER_ERROR"
+        "UPDATE_LEVERAGE_OTHER_ERROR",
+        "RPI_NOT_PERMITTED_ERROR",
+        "RPI_MARKET_DISABLED_ERROR",
+        "INVALID_RPI_ERROR"
       ],
       "description": "Machine-readable request rejection code. REST returns HTTP 400, except SERVICE_UNAVAILABLE_ERROR on endpoints that document HTTP 503 instead (market depth, account summaries and position risk). The order-entry WebSocket returns the same code in its correlated error response. See the REST API HTTP 400 response reference for per-code meanings and retry guidance. For an HTTP 503 on a read endpoint, retry the same request after backing off; no signature, nonce or clientOrderId is involved."
     },
@@ -192,7 +195,8 @@
         "RISK_REJECTED",
         "OCO_SIBLING_FIRED",
         "POSITION_CLOSED",
-        "PARTIAL_FILL"
+        "PARTIAL_FILL",
+        "RPI_DISABLED"
       ],
       "description": "Machine-readable cancellation reason. Present only on CANCELLED orders and may be omitted when unavailable. See Cancellation reasons in the REST API Order Entry section for per-code meanings and handling."
     },
@@ -553,6 +557,11 @@
         "postOnlyMode": {
           "$ref": "#/definitions/PostOnlyMode",
           "description": "Post-only mode in force for the order. Present only when `postOnly` is true. Updated by every `modifyOrder`: `REJECT` after a modify that omitted it. `orderHistory` rows written before this field existed omit it."
+        },
+        "rpi": {
+          "type": "boolean",
+          "description": "Whether this is an RPI (Retail Price Improvement) order: a post-only quote in the market's separate RPI book that only RPI-eligible takers can trade against. Set when the order is created and never changed by `modifyOrder`. Absent means `false`; `orderHistory` rows written before this field existed omit it. See POST /v2/createOrder, RPI orders.",
+          "example": false
         },
         "status": {
           "$ref": "#/definitions/OrderStatus"
@@ -1170,6 +1179,11 @@
               "$ref": "#/definitions/SignedDecimal"
             }
           ]
+        },
+        "isRpi": {
+          "type": "boolean",
+          "description": "`true` when the maker order was an RPI order, so the taker traded against RPI liquidity (see POST /v2/createOrder, RPI orders). Best effort: absent when not known, including executions settled before RPI orders existed and ADL and MARKET_CLOSE executions. Absence does not prove that the maker order was not an RPI order.",
+          "example": false
         }
       },
       "additionalProperties": true
@@ -2636,6 +2650,11 @@
           "$ref": "#/definitions/UnsignedInteger",
           "description": "Timestamp (milliseconds) of the taker order update that reported the fill's matching round: the `lastUpdateAt` of that orderChanges update. Fills from the same matching round share it.",
           "example": 1747927089946
+        },
+        "isRpi": {
+          "type": "boolean",
+          "description": "`true` when the maker order was an RPI order, so the taker traded against RPI liquidity (see POST /v2/createOrder, RPI orders). `false` or absent otherwise.",
+          "example": false
         }
       },
       "additionalProperties": true
@@ -2743,6 +2762,11 @@
             "type": "string"
           },
           "example": ["EQUITIES"]
+        },
+        "rpiEnabled": {
+          "type": "boolean",
+          "description": "Whether RPI (Retail Price Improvement) orders are enabled on this market. When `false`, an order with `rpi: true` is rejected with `RPI_MARKET_DISABLED_ERROR` and the market has no RPI liquidity. When a market is switched off, its resting RPI orders are cancelled with `cancelReason: RPI_DISABLED`. Absent means `false`. See POST /v2/createOrder, RPI orders.",
+          "example": false
         }
       },
       "additionalProperties": true
@@ -2815,9 +2839,30 @@
         },
         "type": {
           "$ref": "#/definitions/AccountType"
+        },
+        "rpiEligible": {
+          "type": "boolean",
+          "description": "Whether this account's taker orders can trade against RPI (Retail Price Improvement) liquidity on markets whose `rpiEnabled` is `true`. An account is eligible unless it is a market-maker account, has a custom rate-limit profile, or Reya has made it ineligible; `rpiIneligibleReason` says which. New accounts are eligible. Absent when eligibility is not available; treat absence as unknown. See POST /v2/createOrder, RPI orders.",
+          "example": true
+        },
+        "rpiIneligibleReason": {
+          "$ref": "#/definitions/RpiIneligibleReason",
+          "description": "Why the account is not RPI-eligible. Present only when `rpiEligible` is `false`."
         }
       },
       "additionalProperties": true
+    },
+    "RpiIneligibleReason": {
+      "title": "RpiIneligibleReason",
+      "type": "string",
+      "enum": [
+        "MARKET_MAKER",
+        "RATE_LIMIT_PROFILE",
+        "MARKOUT",
+        "OPS"
+      ],
+      "description": "Why an account's taker orders cannot trade against RPI liquidity. `MARKET_MAKER`: the account is a market-maker account; market makers provide RPI liquidity and cannot take it. `RATE_LIMIT_PROFILE`: the account has a custom rate-limit profile, which marks professional trading. `MARKOUT`: the account's owner was made ineligible automatically because its recent taker fills were consistently informed (the price kept moving in its favour shortly after it traded); this ineligibility expires and is evaluated again. `OPS`: Reya made the account ineligible. When more than one applies, the first in this list is reported.",
+      "example": "MARKET_MAKER"
     },
     "AssetDefinition": {
       "title": "AssetDefinition",
@@ -3357,6 +3402,11 @@
           "$ref": "#/definitions/PostOnlyMode",
           "description": "Optional; defaults to `REJECT`. `SLIDE` rests a crossing post-only order one tick away from the best opposite price, on its own side, instead of rejecting it. Accepted only with `postOnly: true`, otherwise `INPUT_VALIDATION_ERROR`. Not part of the signed order. See POST /v2/createOrder, Post-only orders."
         },
+        "rpi": {
+          "type": "boolean",
+          "description": "Optional; defaults to `false`. `true` places an RPI (Retail Price Improvement) order: a post-only quote that rests in the market's separate RPI book, where only RPI-eligible takers can trade against it. RPI orders are not shown in GET /v2/market/{symbol}/depth or the best bid and offer. Only market-maker accounts may send `true` (otherwise `RPI_NOT_PERMITTED_ERROR`), and only on perp markets whose `rpiEnabled` is `true` (otherwise `RPI_MARKET_DISABLED_ERROR`). The order must be a `LIMIT` GTC or GTT order with `postOnly: true` and `postOnlyMode` omitted or `REJECT`; it cannot be reduce-only, IOC or a `STOP_LOSS`/`TAKE_PROFIT` (otherwise `INVALID_RPI_ERROR`). Not part of the signed order. See POST /v2/createOrder, RPI orders.",
+          "example": false
+        },
         "signature": {
           "type": "string",
           "description": "EIP-712 signature over the `Order(uint256 verifyingChainId, uint256 deadline, OrderDetails order)` envelope. See the EIP-712 signing reference in the Reya docs (https://docs.reya.xyz/developers/readme/signatures-and-nonces) for the exact typehash string and signing algorithm.",
@@ -3433,6 +3483,107 @@
                     true
                   ]
                 }
+              }
+            }
+          },
+          {
+            "description": "`rpi: true` requires `orderType: LIMIT`.",
+            "required": [
+              "rpi",
+              "orderType"
+            ],
+            "properties": {
+              "rpi": {
+                "enum": [
+                  true
+                ]
+              },
+              "orderType": {
+                "$ref": "#/definitions/TriggerOrderType"
+              }
+            }
+          },
+          {
+            "description": "`rpi: true` requires `postOnly: true`.",
+            "required": [
+              "rpi"
+            ],
+            "properties": {
+              "rpi": {
+                "enum": [
+                  true
+                ]
+              }
+            },
+            "not": {
+              "required": [
+                "postOnly"
+              ],
+              "properties": {
+                "postOnly": {
+                  "enum": [
+                    true
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "description": "`rpi: true` requires `postOnlyMode` omitted or `REJECT`.",
+            "required": [
+              "rpi",
+              "postOnlyMode"
+            ],
+            "properties": {
+              "rpi": {
+                "enum": [
+                  true
+                ]
+              },
+              "postOnlyMode": {
+                "not": {
+                  "enum": [
+                    "REJECT"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "description": "`rpi: true` requires `timeInForce` GTC or GTT.",
+            "required": [
+              "rpi",
+              "timeInForce"
+            ],
+            "properties": {
+              "rpi": {
+                "enum": [
+                  true
+                ]
+              },
+              "timeInForce": {
+                "enum": [
+                  "IOC"
+                ]
+              }
+            }
+          },
+          {
+            "description": "`rpi: true` cannot be reduce-only.",
+            "required": [
+              "rpi",
+              "reduceOnly"
+            ],
+            "properties": {
+              "rpi": {
+                "enum": [
+                  true
+                ]
+              },
+              "reduceOnly": {
+                "enum": [
+                  true
+                ]
               }
             }
           }
@@ -3660,22 +3811,110 @@
             "postOnly"
           ],
           "not": {
-            "description": "`postOnlyMode` requires `postOnly: true`.",
-            "required": [
-              "postOnlyMode"
-            ],
-            "not": {
-              "required": [
-                "postOnly"
-              ],
-              "properties": {
-                "postOnly": {
-                  "enum": [
-                    true
-                  ]
+            "anyOf": [
+              {
+                "description": "`postOnlyMode` requires `postOnly: true`.",
+                "required": [
+                  "postOnlyMode"
+                ],
+                "not": {
+                  "required": [
+                    "postOnly"
+                  ],
+                  "properties": {
+                    "postOnly": {
+                      "enum": [
+                        true
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "description": "`rpi: true` requires `postOnly: true`.",
+                "required": [
+                  "rpi"
+                ],
+                "properties": {
+                  "rpi": {
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "not": {
+                  "required": [
+                    "postOnly"
+                  ],
+                  "properties": {
+                    "postOnly": {
+                      "enum": [
+                        true
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "description": "`rpi: true` requires `postOnlyMode` omitted or `REJECT`.",
+                "required": [
+                  "rpi",
+                  "postOnlyMode"
+                ],
+                "properties": {
+                  "rpi": {
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "postOnlyMode": {
+                    "not": {
+                      "enum": [
+                        "REJECT"
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "description": "`rpi: true` requires `timeInForce` GTC or GTT.",
+                "required": [
+                  "rpi",
+                  "timeInForce"
+                ],
+                "properties": {
+                  "rpi": {
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "timeInForce": {
+                    "enum": [
+                      "IOC"
+                    ]
+                  }
+                }
+              },
+              {
+                "description": "`rpi: true` cannot be reduce-only.",
+                "required": [
+                  "rpi",
+                  "reduceOnly"
+                ],
+                "properties": {
+                  "rpi": {
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "reduceOnly": {
+                    "enum": [
+                      true
+                    ]
+                  }
                 }
               }
-            }
+            ]
           },
           "properties": {
             "orderType": {
@@ -3695,6 +3934,11 @@
             "postOnlyMode": {
               "$ref": "#/definitions/PostOnlyMode",
               "description": "Optional; defaults to `REJECT`. Not carried over from the resting order: a modify is handled like a new order, so omitting it means `REJECT`. Accepted only with `postOnly: true`, otherwise `INPUT_VALIDATION_ERROR`. Not part of the signed order. See POST /v2/createOrder, Post-only orders."
+            },
+            "rpi": {
+              "type": "boolean",
+              "description": "Restated RPI flag. Immutable: send the resting order's value, `true` for an RPI order. Omitted means `false`, not the resting order's value, so a modification of an RPI order that omits it is rejected with `INPUT_VALIDATION_ERROR` and leaves the order unchanged. With `true`, the shape rules of `CreateOrderRequest.rpi` apply. Not part of the signed order. See POST /v2/modifyOrder.",
+              "example": false
             }
           }
         }
@@ -3727,6 +3971,13 @@
             "postOnlyMode": {
               "not": {},
               "description": "Must be omitted for TP/SL: `postOnlyMode` requires `postOnly: true`."
+            },
+            "rpi": {
+              "type": "boolean",
+              "enum": [
+                false
+              ],
+              "description": "Omit for TP/SL, or send `false`: a protective stop is never an RPI order."
             }
           }
         }
@@ -4247,6 +4498,128 @@
               "description": "Changed ask levels in the bounded view, sorted ascending by price",
               "items": {
                 "$ref": "#/definitions/Level"
+              }
+            }
+          }
+        },
+        {
+          "anyOf": [
+            {
+              "properties": {
+                "bids": {
+                  "minItems": 1
+                }
+              }
+            },
+            {
+              "properties": {
+                "asks": {
+                  "minItems": 1
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "RpiLevel": {
+      "title": "RpiLevel",
+      "type": "object",
+      "description": "A price level of the RPI depth view: everything an RPI-eligible taker can trade at this price.",
+      "required": [
+        "px",
+        "qty",
+        "rpiQty"
+      ],
+      "properties": {
+        "px": {
+          "$ref": "#/definitions/SignedDecimal",
+          "description": "Price level",
+          "example": "0.1668"
+        },
+        "qty": {
+          "$ref": "#/definitions/Qty",
+          "description": "Total aggregated quantity at this price: public orders plus RPI orders.",
+          "example": "4418.7970"
+        },
+        "rpiQty": {
+          "$ref": "#/definitions/Qty",
+          "description": "The part of `qty` resting in RPI orders; `0` when the level holds only public orders. Never greater than `qty`.",
+          "example": "1000.0000"
+        }
+      },
+      "additionalProperties": true
+    },
+    "DepthRpiSnapshot": {
+      "title": "DepthRpiSnapshot",
+      "description": "A bounded snapshot of the RPI depth view: the public book merged with the market's RPI book, with crossed RPI levels hidden. Each side contains at most the 1,000 best price levels. See GET /v2/market/{symbol}/depthRpi.",
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "$ref": "#/definitions/DepthBase"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "bids",
+            "asks"
+          ],
+          "properties": {
+            "type": {
+              "$ref": "#/definitions/DepthSnapshotType"
+            },
+            "bids": {
+              "type": "array",
+              "description": "At most the 1,000 highest bid levels, aggregated by price and sorted descending",
+              "maxItems": 1000,
+              "items": {
+                "$ref": "#/definitions/RpiLevel"
+              }
+            },
+            "asks": {
+              "type": "array",
+              "description": "At most the 1,000 lowest ask levels, aggregated by price and sorted ascending",
+              "maxItems": 1000,
+              "items": {
+                "$ref": "#/definitions/RpiLevel"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "DepthRpiUpdate": {
+      "title": "DepthRpiUpdate",
+      "description": "An exact diff from the previous bounded RPI depth view to the next, with the same rules as DepthUpdate. A level's `qty` and `rpiQty` are both absolute values. Either side may be empty, but at least one side contains a changed level.",
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "$ref": "#/definitions/DepthBase"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "bids",
+            "asks"
+          ],
+          "properties": {
+            "type": {
+              "$ref": "#/definitions/DepthUpdateType"
+            },
+            "bids": {
+              "type": "array",
+              "description": "Changed bid levels in the bounded view, sorted descending by price",
+              "items": {
+                "$ref": "#/definitions/RpiLevel"
+              }
+            },
+            "asks": {
+              "type": "array",
+              "description": "Changed ask levels in the bounded view, sorted ascending by price",
+              "items": {
+                "$ref": "#/definitions/RpiLevel"
               }
             }
           }

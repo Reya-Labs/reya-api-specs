@@ -1,13 +1,14 @@
 asyncapi: 3.0.0
 info:
   title: Reya DEX Trading WebSocket API v2
-  version: '3.7.21'
+  version: '3.8.0'
   description: |
     Real-time market data, order, position, and execution updates for Reya Network.
 
     ## Connection lifecycle and recovery
 
-    Market depth (`/v2/market/{symbol}/depth`) and wallet order changes
+    Market depth (`/v2/market/{symbol}/depth`), RPI market depth
+    (`/v2/market/{symbol}/depthRpi`) and wallet order changes
     (`/v2/wallet/{address}/orderChanges`) provide ordered updates after an initial snapshot.
     Wallet fills (`/v2/wallet/{address}/fills`) provide ordered updates with an empty snapshot.
     A client that cannot keep up is disconnected with code `1013` (slow consumer).
@@ -213,6 +214,40 @@ channels:
         $ref: '#/components/messages/MarketDepthSubscribed'
       marketDepthUpdate:
         $ref: '#/components/messages/MarketDepthUpdate'
+
+  marketDepthRpi:
+    address: /v2/market/{symbol}/depthRpi
+    description: |
+      Real-time RPI depth view for a specific market: the public order book merged with the
+      market's RPI book, which is what an RPI-eligible taker can trade against. The REST
+      operation `GET /v2/market/{symbol}/depthRpi` describes what the view contains,
+      including how crossed RPI levels are hidden. `marketDepth` never includes RPI orders.
+
+      The channel follows the same snapshot + diff rules as `marketDepth`: one bounded
+      `SNAPSHOT` of at most 100 levels per side on subscribe, then `UPDATE` diffs of the
+      levels whose state changed in that bounded view. Seed the view from the snapshot and
+      apply each update in order.
+
+      Each level is an `RpiLevel`. Both `qty` (public plus RPI quantity at that price) and
+      `rpiQty` (the RPI part) are ABSOLUTE: overwrite the level at that `px` with both values.
+      A `qty` of `0` deletes the `px` from the view. A level can change without any order at
+      that price changing, when a move of the public best bid or ask hides or reveals a
+      crossed RPI level.
+
+      On a market whose `rpiEnabled` is `false`, every `rpiQty` is `0` and the levels match
+      `marketDepth`.
+
+      For disconnect codes and resubscription recovery, see Connection lifecycle and recovery
+      in the streaming API overview.
+    parameters:
+      symbol:
+        description: Trading symbol (e.g., BTCRUSDPERP)
+        location: $message.payload#/symbol
+    messages:
+      marketDepthRpiSubscribed:
+        $ref: '#/components/messages/MarketDepthRpiSubscribed'
+      marketDepthRpiUpdate:
+        $ref: '#/components/messages/MarketDepthRpiUpdate'
 
   marketSpotExecutions:
     address: /v2/market/{symbol}/spotExecutions
@@ -621,6 +656,15 @@ operations:
       - $ref: '#/channels/marketDepth/messages/marketDepthUpdate'
     summary: Receive a bounded L2 depth snapshot and subsequent view updates for a specific market
 
+  receiveMarketDepthRpi:
+    action: receive
+    channel:
+      $ref: '#/channels/marketDepthRpi'
+    messages:
+      - $ref: '#/channels/marketDepthRpi/messages/marketDepthRpiSubscribed'
+      - $ref: '#/channels/marketDepthRpi/messages/marketDepthRpiUpdate'
+    summary: Receive a bounded RPI depth snapshot and subsequent view updates for a specific market
+
   receiveMarketCandles:
     action: receive
     channel:
@@ -825,6 +869,23 @@ components:
         bounded `DepthSnapshot` payload containing at most 100 levels per side.
       payload:
         $ref: '#/components/schemas/MarketDepthSubscribedPayload'
+
+    MarketDepthRpiUpdate:
+      name: marketDepthRpiUpdate
+      title: Market RPI Depth Update
+      summary: Real-time bounded RPI depth view update for a specific market
+      payload:
+        $ref: '#/components/schemas/MarketDepthRpiUpdatePayload'
+
+    MarketDepthRpiSubscribed:
+      name: subscribed
+      title: Market RPI Depth Subscribed
+      summary: |
+        Initial `subscribed` confirmation for the RPI market depth channel. The
+        envelope is the generic subscribe-response shape; `contents` carries a
+        bounded `DepthRpiSnapshot` payload containing at most 100 levels per side.
+      payload:
+        $ref: '#/components/schemas/MarketDepthRpiSubscribedPayload'
 
     MarketCandleUpdate:
       name: marketCandleUpdate
@@ -1098,6 +1159,11 @@ components:
       pattern: '^/v2/market/[A-Za-z0-9]+/depth$'
       description: Channel pattern for market depth snapshots
 
+    MarketDepthRpiChannelPattern:
+      type: string
+      pattern: '^/v2/market/[A-Za-z0-9]+/depthRpi$'
+      description: Channel pattern for RPI market depth snapshots
+
     MarketCandlesChannelPattern:
       type: string
       pattern: '^/v2/candles/[A-Za-z0-9]+/(1m|5m|15m|30m|1h|4h|1d)$'
@@ -1336,6 +1402,43 @@ components:
         contents:
           $ref: '#/components/schemas/WebSocketDepthSnapshot'
 
+    WebSocketDepthRpiSnapshot:
+      title: DepthRpiSnapshot
+      description: |
+        The fixed WebSocket RPI depth snapshot. This narrows the shared REST
+        snapshot maximum from 1,000 to the 100 levels per side published by the
+        WebSocket channel.
+      allOf:
+        - $ref: './trading-schemas.json#/definitions/DepthRpiSnapshot'
+        - type: object
+          properties:
+            bids:
+              type: array
+              maxItems: 100
+              items:
+                $ref: './trading-schemas.json#/definitions/RpiLevel'
+            asks:
+              type: array
+              maxItems: 100
+              items:
+                $ref: './trading-schemas.json#/definitions/RpiLevel'
+
+    MarketDepthRpiSubscribedPayload:
+      type: object
+      title: MarketDepthRpiSubscribedPayload
+      additionalProperties: false
+      required:
+        - type
+        - channel
+        - contents
+      properties:
+        type:
+          $ref: '#/components/schemas/SubscribedMessageType'
+        channel:
+          $ref: '#/components/schemas/MarketDepthRpiChannelPattern'
+        contents:
+          $ref: '#/components/schemas/WebSocketDepthRpiSnapshot'
+
     MarketPerpExecutionUpdateBody:
       type: object
       title: MarketPerpExecutionUpdateBody
@@ -1364,6 +1467,19 @@ components:
           $ref: '#/components/schemas/MarketDepthChannelPattern'
         data:
           $ref: './trading-schemas.json#/definitions/DepthUpdate'
+
+    MarketDepthRpiUpdateBody:
+      type: object
+      title: MarketDepthRpiUpdateBody
+      additionalProperties: false
+      required:
+        - channel
+        - data
+      properties:
+        channel:
+          $ref: '#/components/schemas/MarketDepthRpiChannelPattern'
+        data:
+          $ref: './trading-schemas.json#/definitions/DepthRpiUpdate'
 
     MarketCandlesSnapshot:
       type: object
@@ -1693,6 +1809,12 @@ components:
       allOf:
         - $ref: '#/components/schemas/BaseUpdateEnvelope'
         - $ref: '#/components/schemas/MarketDepthUpdateBody'
+
+    MarketDepthRpiUpdatePayload:
+      title: MarketDepthRpiUpdatePayload
+      allOf:
+        - $ref: '#/components/schemas/BaseUpdateEnvelope'
+        - $ref: '#/components/schemas/MarketDepthRpiUpdateBody'
 
     MarketCandleUpdatePayload:
       title: MarketCandleUpdatePayload
