@@ -1304,9 +1304,11 @@ paths:
         Omitted means `false`, not the resting order's value, so modifying an RPI order without
         `rpi: true` returns `INPUT_VALIDATION_ERROR` and leaves the order unchanged. An order
         cannot be moved between the public and RPI books; cancel it and create a new one.
-        A modified RPI order stays in the RPI book and must meet the RPI order rules again,
-        including no crossing or locking either book (`POST_ONLY_WOULD_CROSS_ERROR`). Triggers
-        omit `rpi` or send `false`.
+        A modified RPI order stays in the RPI book and must meet the RPI order rules again.
+        A price change or a size increase is checked again for crossing or locking either book
+        (`POST_ONLY_WOULD_CROSS_ERROR`); keeping the price and keeping or reducing the size is
+        not, since it cannot create a cross, so it succeeds even when a public order now rests
+        at or through the quote. Triggers omit `rpi` or send `false`.
 
         Only armed stops (`triggered: false`) can be modified; fired children are
         cancel-only. A stop's `timeInForce` and shared `expiresAfter` cannot change:
