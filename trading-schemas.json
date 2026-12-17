@@ -2816,6 +2816,10 @@
           "$ref": "#/definitions/UnsignedDecimal",
           "description": "Minimum price increment",
           "example": "0.01"
+        },
+        "uiVisible": {
+          "type": "boolean",
+          "description": "Whether first-party market discovery should display this market. False does not restrict API trading, permissions or account/history access."
         }
       },
       "additionalProperties": true
