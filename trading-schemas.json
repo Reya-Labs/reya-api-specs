@@ -2,10 +2,12 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
     "TriggerOrderType": {
+      "title": "TriggerOrderType",
       "type": "string",
       "enum": ["STOP_LOSS", "TAKE_PROFIT"]
     },
     "LimitOrderType": {
+      "title": "LimitOrderType",
       "type": "string",
       "enum": ["LIMIT"]
     },
