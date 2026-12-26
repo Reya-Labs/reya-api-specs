@@ -538,16 +538,16 @@
         },
         "triggerDirection": {
           "$ref": "#/definitions/TriggerDirection",
-          "description": "Present only on a trigger order that still waits."
+          "description": "Present only on a trigger order that still waits. Omitted on orderHistory."
         },
         "pairId": {
           "type": "string",
-          "description": "Present on a STOP_LOSS/TAKE_PROFIT that was placed together with another order. Stops of one account and market with the same `pairId` cancel each other. It is the `orderId` of the order they are attached to, or of the first stop of a pair without one.",
+          "description": "Present on a STOP_LOSS/TAKE_PROFIT that was placed together with another order. Stops of one account and market with the same `pairId` cancel each other. It is the `orderId` of the order they are attached to, or of the first stop of a pair without one. Omitted on orderHistory.",
           "example": "490346525705109504"
         },
         "activeQty": {
           "$ref": "#/definitions/Qty",
-          "description": "Present on a stop that was attached to a LIMIT order: how much that order has filled, which is the most this stop closes. `0` means it is waiting for the first fill and cannot fire yet.",
+          "description": "Present on a stop that was attached to a LIMIT order: how much that order has filled, which is the most this stop closes. `0` means it is waiting for the first fill and cannot fire yet. Omitted on orderHistory.",
           "example": "0.5"
         },
         "triggered": {
