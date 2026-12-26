@@ -1134,7 +1134,8 @@ paths:
         paired with: when one fires, the other is cancelled.
 
         The response lists the attached stops with their `orderId`. Each can be modified and
-        cancelled on its own. `pairId` on an order tells which ones belong together.
+        cancelled on its own. `pairId` on an order tells which ones belong together; the two
+        stops of a whole position have none.
 
         **Trigger orders.** A LIMIT with a `triggerPx` and a `triggerDirection` waits outside the
         book until the mark price reaches `triggerPx`, from below for `ABOVE` and from above for
