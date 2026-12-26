@@ -43,6 +43,35 @@ class OrderRequestsTest(unittest.TestCase):
                                 self.assertFalse(validator.is_valid({**payload, field: value}))
                         self.assertFalse(validator.is_valid({**payload, "reduceOnly": False, "postOnly": False}))
 
+    def test_a_trigger_order_needs_its_price_and_its_direction(self):
+        validator = self.validator("Create")
+        limit = self.payload("Create", "LIMIT")
+        price, direction = {"triggerPx": "2500"}, {"triggerDirection": "ABOVE"}
+        validator.validate({**limit, **price, **direction})
+        self.assertFalse(validator.is_valid({**limit, **price}))
+        self.assertFalse(validator.is_valid({**limit, **direction}))
+        self.assertFalse(validator.is_valid({**limit, **price, "triggerDirection": "UP"}))
+        stop = self.payload("Create")
+        self.assertFalse(validator.is_valid({**stop, **direction}))
+        validator.validate({**stop, "qty": "0.5"})
+
+    def test_attached_triggers(self):
+        validator = self.validator("Create")
+        leg = dict(
+            orderType="STOP_LOSS", triggerPx="2400", limitPx="2328", timeInForce="IOC",
+            nonce="2", signature="0x" + "11" * 65,
+        )
+        take = {**leg, "orderType": "TAKE_PROFIT", "triggerPx": "2600", "nonce": "3"}
+        order = self.payload("Create", "LIMIT")
+        for legs in ([leg], [take], [leg, take]):
+            validator.validate({**order, "attachedTriggers": legs})
+        validator.validate({**self.payload("Create"), "qty": "1", "attachedTriggers": [take]})
+        for legs in ([], [leg, take, take], [{**leg, "orderType": "LIMIT"}]):
+            self.assertFalse(validator.is_valid({**order, "attachedTriggers": legs}))
+        for field in leg:
+            partial = {key: value for key, value in leg.items() if key != field}
+            self.assertFalse(validator.is_valid({**order, "attachedTriggers": [partial]}), field)
+
     def test_limit_modify_still_requires_both_booleans(self):
         validator = self.validator("Modify")
         payload = self.payload("Modify", "LIMIT")
