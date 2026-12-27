@@ -89,8 +89,14 @@ class OrderRequestsTest(unittest.TestCase):
             self.assertFalse(validator.is_valid({**order, "twap": {**schedule, **changed}}), changed)
         for extra in ({"triggerPx": "2500"}, {"triggerDirection": "ABOVE"}, {"attachedTriggers": [None]}):
             self.assertFalse(validator.is_valid({**order, **extra}), extra)
-        for order_type in ("LIMIT", "STOP_LOSS"):
-            self.assertFalse(validator.is_valid({**self.payload("Create", order_type), "twap": schedule}))
+        validator.validate({**order, "postOnly": False})
+        for changed in ({"timeInForce": "GTC"}, {"timeInForce": "IOC"}, {"postOnly": True}):
+            self.assertFalse(validator.is_valid({**order, **changed}), changed)
+        for operation in ("Create", "Modify"):
+            for order_type in ("LIMIT", "STOP_LOSS"):
+                other = self.payload(operation, order_type)
+                self.validator(operation).validate(other)
+                self.assertFalse(self.validator(operation).is_valid({**other, "twap": schedule}))
         self.assertFalse(self.validator("Modify").is_valid({**order, "orderId": "123", "postOnly": False}))
 
     def test_limit_modify_still_requires_both_booleans(self):

@@ -3612,12 +3612,18 @@
             ]
           },
           {
-            "description": "A TWAP needs its schedule, a quantity, an expiry and `reduceOnly`.",
+            "description": "A TWAP needs its schedule, a quantity, an expiry and `reduceOnly`. It is GTT and never post-only.",
             "properties": {
               "orderType": { "$ref": "#/definitions/TwapOrderType" }
             },
             "required": ["orderType"],
-            "not": { "required": ["twap", "qty", "expiresAfter", "reduceOnly"] }
+            "not": {
+              "required": ["twap", "qty", "expiresAfter", "reduceOnly"],
+              "properties": {
+                "timeInForce": { "enum": ["GTT"] },
+                "postOnly": { "enum": [false] }
+              }
+            }
           },
           {
             "description": "A TWAP starts at once and takes no stops.",
@@ -3917,6 +3923,10 @@
               "description": "Post-modify maker-only flag, required for LIMIT. Omit for STOP_LOSS/TAKE_PROFIT, including false: the SDK and server reconstruct the fixed signed value false. A post-only LIMIT modification that would cross is rejected with POST_ONLY_WOULD_CROSS_ERROR and leaves the order unchanged unless `postOnlyMode` is `SLIDE`.",
               "example": false
             },
+            "twap": {
+              "not": {},
+              "description": "A TWAP cannot be modified. Cancel it and place a new one."
+            },
             "postOnlyMode": {
               "$ref": "#/definitions/PostOnlyMode",
               "description": "Optional; defaults to `REJECT`. Not carried over from the resting order: a modify is handled like a new order, so omitting it means `REJECT`. Accepted only with `postOnly: true`, otherwise `INPUT_VALIDATION_ERROR`. Not part of the signed order. See POST /v2/createOrder, Post-only orders."
@@ -3948,6 +3958,10 @@
             "postOnly": {
               "not": {},
               "description": "Must be omitted for TP/SL, including false. The signed value is reconstructed as false."
+            },
+            "twap": {
+              "not": {},
+              "description": "A TWAP cannot be modified. Cancel it and place a new one."
             },
             "postOnlyMode": {
               "not": {},
