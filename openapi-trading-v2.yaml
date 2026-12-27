@@ -711,6 +711,8 @@ paths:
 
         Only the latest 2,000 updates of each account are kept, so older history is unavailable for
         active accounts. This endpoint is for account-history views; it is not a complete audit log.
+        Of a TWAP it keeps the first update and the last, not the one after each slice: those are on
+        the `orderChanges` WebSocket stream, and the fills in the executions.
         Market makers should maintain their own order history from the `orderChanges` WebSocket
         stream and reconcile against current open orders after a disconnect.
 
@@ -1042,7 +1044,7 @@ paths:
       summary: Create order
       description: |
         Create a new spot or perp order. `timeInForce` is required for every order class.
-        STOP_LOSS, TAKE_PROFIT and trigger orders are supported only on perp markets.
+        STOP_LOSS, TAKE_PROFIT, TWAP and trigger orders are supported only on perp markets.
         On STOP_LOSS and TAKE_PROFIT creates and modifications, omit `reduceOnly`, `postOnly` and `postOnlyMode`,
         including `false` or `REJECT`. Supplied flags return `INPUT_VALIDATION_ERROR`. SDK signing and server
         verification reconstruct `reduceOnly` and `postOnly` as `false`; they never inherit stored
@@ -1152,6 +1154,36 @@ paths:
         - The release takes liquidity like any order and can be briefly delayed. It is not undone if
           the mark price moves back.
 
+        **TWAP.** `orderType: TWAP` trades `qty` in equal slices over time instead of all at once. Its
+        `twap` object holds the schedule: `durationSecs / intervalSecs` slices, the first at once.
+
+        - Each slice takes what is available within `slippageBps` of the mark price at that moment, and
+          never at a price worse than `limitPx`. It never rests in the book, and can be briefly
+          delayed like any order that takes liquidity.
+        - What a slice does not fill is spread over the ones after it. A slice is never more than 3
+          times its normal size, so a TWAP can end short.
+        - It is one order, with one signature: `qty` is the signed total, `limitPx` the worst price of
+          the whole run, `timeInForce` is GTT, and `expiresAfter` must be at least `durationSecs` + 60
+          seconds after the order is received. Leave a few minutes more than that. The schedule is not
+          signed.
+        - `reduceOnly` is required. A reduce-only TWAP trades no more than the position, and ends with
+          `POSITION_CLOSED` when the position is closed or reversed.
+        - Perp markets only. `postOnly`, `triggerPx` and `attachedTriggers` are not supported. `qty`
+          divided by the number of slices must meet the market's `minOrderQty`.
+        - An account can have 5 TWAPs at once. They also count among its 20 stops with a `qty` and
+          trigger orders per market and 100 in all (`TRIGGER_COUNT_EXCEEDED_ERROR`).
+
+        While it runs it is one `OPEN` order in `openOrders`, with its `twap` object, `cumQty` and
+        `avgFillPx`; it is never part of the market depth. `walletOrderChanges` sends it again after
+        every slice that traded. Its executions carry its `orderId`. `orderHistory` keeps how it
+        started and how it ended, not one update per slice.
+
+        It ends as `FILLED`, or as `CANCELLED` with the `cumQty` it reached: `TWAP_SHORTFALL` when the
+        last slice is done and something is left, or `RISK_REJECTED` when the margin checks refused at
+        least 3 slices in a row, over at least 5 minutes. `cancelOrder`, `cancelAll` and cancel-all-after
+        stop it, also when it is `reduceOnly`; what it has traded stays. It cannot be modified: cancel it
+        and place a new one.
+
         **Post-only orders.** A post-only order never takes liquidity. The optional `postOnlyMode`
         (`REJECT` default, or `SLIDE`) sets what happens when its price would cross the book. It
         is not part of the signed order (the EIP-712 signature is unchanged) and is accepted only
@@ -1241,6 +1273,8 @@ paths:
         before signature verification and engine submission, and must omit `postOnlyMode`. A mismatch returns
         `INPUT_VALIDATION_ERROR`. For all order classes, omit `expiresAfter` for GTC/IOC;
         GTT requires a future expiry strictly greater than `deadline`.
+
+        A TWAP cannot be modified: cancel it and place a new one.
 
         Only armed stops (`triggered: false`) can be modified; fired children are
         cancel-only. A new `triggerPx` must not be one the mark price is already past
@@ -1390,8 +1424,9 @@ paths:
 
         **Affected orders**
 
-        On expiry, all open orders for `accountId`, including trigger orders that still wait, are
-        cancelled except protective stops (`STOP_LOSS` / `TAKE_PROFIT`) and their fired children. Cancellations appear on
+        On expiry, all open orders for `accountId`, including trigger orders that still wait and
+        TWAPs, are cancelled except protective stops (`STOP_LOSS` / `TAKE_PROFIT`) and their fired
+        children. Cancellations appear on
         `walletOrderChanges` with `CANCEL_ALL_AFTER`. Explicit `POST /v2/cancelAll` also cancels
         protective stops and their children.
 
@@ -1689,6 +1724,8 @@ components:
       $ref: './trading-schemas.json#/definitions/TriggerOrderType'
     LimitOrderType:
       $ref: './trading-schemas.json#/definitions/LimitOrderType'
+    TwapOrderType:
+      $ref: './trading-schemas.json#/definitions/TwapOrderType'
     RequestError:
       $ref: './trading-schemas.json#/definitions/RequestError'
 
@@ -1858,7 +1895,8 @@ components:
         - `SERVICE_DISABLED_ERROR`, `TRADING_HALTED_ERROR`: order entry is unavailable for
           the market, for example a `PREOPEN` one. Check the market's `status` before
           submitting again. `SERVICE_DISABLED_ERROR` is also returned for a stop with a `qty`,
-          attached stops or a trigger order where these are not enabled yet; `message` says so.
+          attached stops, a trigger order or a TWAP where these are not enabled yet; `message`
+          says so.
         - `DUPLICATE_CLIENT_ORDER_ID_ERROR`: the client ID belongs to a live order.
           Reconcile that order before submitting another.
         - `ORDER_NOT_FOUND_ERROR`: the target order was not found. Refresh its state before
@@ -1922,7 +1960,7 @@ components:
           stop or a trigger order, on a create or a modify. Choose another trigger price, or send
           an ordinary order.
         - `TRIGGER_COUNT_EXCEEDED_ERROR`: the account has as many stops with a `qty` and trigger
-          orders as it may, on the market or in all. Cancel some first.
+          orders as it may, on the market or in all, or as many TWAPs. Cancel some first.
 
         Rate limits and resting-order caps:
         - `RATE_LIMITED_ERROR`: the account's request budget for this operation is
@@ -2070,6 +2108,8 @@ tags:
         so there is nothing to protect.
       - `ATTACHED_STOP_FIRED`: a stop attached to this order fired, and what was left of the
         order was cancelled with it.
+      - `TWAP_SHORTFALL`: the last slice of a TWAP is done and part of its `qty` was not traded.
+        `cumQty` is what was.
       - `PROTECTIVE_SELF_TRADE_SWEEP`: a resting maker order was cancelled to allow a
         protective stop to execute without self-trading. This reason appears on the
         maker's cancellation, as `SELF_TRADE_PREVENTION` does when an ordinary incoming
@@ -2078,16 +2118,17 @@ tags:
         closed, reversed, or fallen below one lot before a stop fires, both protective
         legs are cancelled with `triggered: false` and no child is created. A fired
         child's remaining quantity is limited by the current reducible position; if that
-        quantity is zero when it attempts to fill, its remainder is cancelled.
+        quantity is zero when it attempts to fill, its remainder is cancelled. A reduce-only
+        TWAP ends with it when the position is closed or reversed.
       - `RISK_REJECTED`: the proposed protective child failed pre-trade risk checks. Both
         protective legs are cancelled with `triggered: false`; no child is created and
         protection is not automatically retried or re-armed. Also a trigger order that failed
-        these checks when it was released.
+        these checks when it was released, and a TWAP whose slices kept failing them.
       - `PARTIAL_FILL`: the unfilled quantity was cancelled. Check `cumQty` for the
         quantity filled, which can be zero. You can place a new order for the remaining
         quantity.
 
       A GTT stop or its resting child can be cancelled with `GTT_EXPIRED` before the
       signed `expiresAfter` to allow settlement. Explicit `cancelAll` includes fired
-      children and trigger orders and reports `MASS_CANCEL`; cancel-all-after leaves armed protective stops
+      children, trigger orders and TWAPs and reports `MASS_CANCEL`; cancel-all-after leaves armed protective stops
       and their fired children in place.
