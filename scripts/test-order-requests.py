@@ -87,7 +87,7 @@ class OrderRequestsTest(unittest.TestCase):
             {"slippageBps": 0}, {"slippageBps": 301}, {"slippageBps": 0.5}, {"randomize": "yes"},
         ):
             self.assertFalse(validator.is_valid({**order, "twap": {**schedule, **changed}}), changed)
-        for extra in ({"triggerPx": "2500"}, {"triggerDirection": "ABOVE"}, {"attachedTriggers": []}):
+        for extra in ({"triggerPx": "2500"}, {"triggerDirection": "ABOVE"}, {"attachedTriggers": [None]}):
             self.assertFalse(validator.is_valid({**order, **extra}), extra)
         for order_type in ("LIMIT", "STOP_LOSS"):
             self.assertFalse(validator.is_valid({**self.payload("Create", order_type), "twap": schedule}))
