@@ -90,8 +90,8 @@ class OrderRequestsTest(unittest.TestCase):
         for extra in ({"triggerPx": "2500"}, {"triggerDirection": "ABOVE"}, {"attachedTriggers": [None]}):
             self.assertFalse(validator.is_valid({**order, **extra}), extra)
         validator.validate({**order, "postOnly": False})
-        for changed in ({"timeInForce": "GTC"}, {"timeInForce": "IOC"}, {"postOnly": True}):
-            self.assertFalse(validator.is_valid({**order, **changed}), changed)
+        for wrong in ({"timeInForce": "GTC"}, {"timeInForce": "IOC"}, {"postOnly": True}):
+            self.assertFalse(validator.is_valid({**order, **wrong}), wrong)
         for operation in ("Create", "Modify"):
             for order_type in ("LIMIT", "STOP_LOSS"):
                 other = self.payload(operation, order_type)
