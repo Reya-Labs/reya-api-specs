@@ -1180,9 +1180,9 @@ paths:
 
         It ends as `FILLED`, or as `CANCELLED` with the `cumQty` it reached: `TWAP_SHORTFALL` when the
         last slice is done and something is left, or `RISK_REJECTED` when the margin checks refused at
-        least 3 slices in a row, over at least 5 minutes. `cancelOrder` and `cancelAll` stop it, and so
-        does cancel-all-after unless it is `reduceOnly`. It cannot be modified: cancel it and place a new
-        one.
+        least 3 slices in a row, over at least 5 minutes. `cancelOrder`, `cancelAll` and cancel-all-after
+        stop it, also when it is `reduceOnly`; what it has traded stays. It cannot be modified: cancel it
+        and place a new one.
 
         **Post-only orders.** A post-only order never takes liquidity. The optional `postOnlyMode`
         (`REJECT` default, or `SLIDE`) sets what happens when its price would cross the book. It
@@ -1425,10 +1425,10 @@ paths:
         **Affected orders**
 
         On expiry, all open orders for `accountId`, including trigger orders that still wait and
-        TWAPs, are cancelled except protective stops (`STOP_LOSS` / `TAKE_PROFIT`), their fired
-        children and TWAPs with `reduceOnly: true`. Cancellations appear on
+        TWAPs, are cancelled except protective stops (`STOP_LOSS` / `TAKE_PROFIT`) and their fired
+        children. Cancellations appear on
         `walletOrderChanges` with `CANCEL_ALL_AFTER`. Explicit `POST /v2/cancelAll` also cancels
-        protective stops, their children and every TWAP.
+        protective stops and their children.
 
         **Signature and response**
 
@@ -2130,5 +2130,5 @@ tags:
 
       A GTT stop or its resting child can be cancelled with `GTT_EXPIRED` before the
       signed `expiresAfter` to allow settlement. Explicit `cancelAll` includes fired
-      children, trigger orders and TWAPs and reports `MASS_CANCEL`; cancel-all-after leaves armed protective stops,
-      their fired children and reduce-only TWAPs in place.
+      children, trigger orders and TWAPs and reports `MASS_CANCEL`; cancel-all-after leaves armed protective stops
+      and their fired children in place.
