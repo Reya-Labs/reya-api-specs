@@ -3601,14 +3601,18 @@
             ]
           },
           {
-            "description": "A STOP_LOSS/TAKE_PROFIT takes its direction from its type and side.",
+            "description": "A STOP_LOSS/TAKE_PROFIT takes its direction from its type and side, and has no schedule.",
             "properties": {
               "orderType": { "$ref": "#/definitions/TriggerOrderType" }
             },
-            "required": ["orderType", "triggerDirection"]
+            "required": ["orderType"],
+            "anyOf": [
+              { "required": ["triggerDirection"] },
+              { "required": ["twap"] }
+            ]
           },
           {
-            "description": "A TWAP needs its schedule and a quantity.",
+            "description": "A TWAP needs its schedule, a quantity, an expiry and `reduceOnly`.",
             "properties": {
               "orderType": { "$ref": "#/definitions/TwapOrderType" }
             },
@@ -3628,9 +3632,9 @@
             ]
           },
           {
-            "description": "Only a TWAP has a schedule.",
+            "description": "A LIMIT has no schedule.",
             "properties": {
-              "orderType": { "not": { "$ref": "#/definitions/TwapOrderType" } }
+              "orderType": { "$ref": "#/definitions/LimitOrderType" }
             },
             "required": ["orderType", "twap"]
           },
