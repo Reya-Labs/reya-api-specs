@@ -1090,8 +1090,11 @@ paths:
           the position.
         - A GTC/GTT stop fires also when nothing matches, and rests at `limitPx`. Firing does not
           guarantee a fill: the market can move past the child.
-        - If the child fails pre-trade risk checks, no child is created and this stop is cancelled
-          with `RISK_REJECTED` and `triggered: false`. It is not retried. Its pair stays armed.
+        - The account is checked again when the stop is about to fire. While it is below its
+          liquidation margin, or refused for another reason that can pass, the stop does not fire:
+          it stays armed and tries again on the next mark price that still crosses `triggerPx`. A
+          stop that is refused for good is cancelled alone, with `RISK_REJECTED` and
+          `triggered: false`. Its pair stays.
         - If the child would self-trade, the account's conflicting resting maker orders are
           cancelled with `PROTECTIVE_SELF_TRADE_SWEEP` so the child can execute.
 
@@ -1111,19 +1114,22 @@ paths:
         - The resting one fills completely: the other is cancelled with `OCO_SIBLING_FIRED`. In a
           pair without `qty` it is cancelled with `POSITION_CLOSED` instead, once the position is
           closed; if the position has grown since the first one fired, it stays armed for the rest.
-        - One of the two is cancelled by you, expires, or is refused by risk checks: the other
+        - One of the two is cancelled by you, expires, or ends with `RISK_REJECTED`: the other
           stays, for its own full size.
 
-        Follow each `orderId` to its own final status. Do not treat a stop as cancelled because its
-        pair has `triggered: true`. Use `cancelReason` for handling; do not parse
+        Follow each `orderId` to its own end. Do not treat a stop as cancelled because its pair has
+        `triggered: true`. Use `cancelReason` for handling; do not parse
         `cancelReasonMessage`.
 
         **Stops and the position.** A stop, or a pair of stops, placed on its own is rejected with
-        `REDUCE_ONLY_CONDITION_NOT_MET_ERROR` when the account has no position it could close and no
-        open order that could open one. When the position closes or reverses, by whatever route,
-        each stop that protected it is cancelled with `POSITION_CLOSED`, armed or already resting,
-        without another mark price or fill. Stops attached to a LIMIT order that can still fill stay
-        until that order ends.
+        `REDUCE_ONLY_CONDITION_NOT_MET_ERROR` when there is nothing it could protect: no position it
+        could close, and no order or fill under way that could open one.
+
+        When the position closes or reverses, by whatever route, its stops are cancelled with
+        `POSITION_CLOSED` once that has settled, armed ones and resting ones. Two kinds stay:
+
+        - A stop attached to a LIMIT order that can still fill, until that order ends.
+        - Any stop, while a fill that could open its position again has not settled yet.
 
         **Resting children.** A child's fills cannot exceed the current reducible position, so the
         displayed remaining quantity can exceed what can execute. A fired child is cancel-only:
@@ -1922,15 +1928,15 @@ components:
           market's available open-interest capacity.
         - `REDUCE_ONLY_CONDITION_NOT_MET_ERROR`: the order would not strictly reduce the
           current position, for example because there is no position, the side is wrong, or
-          the size would reverse it. A stop placed on its own gets it when there is no
-          position it could close and no open order that could open one.
+          the size would reverse it. A stop placed on its own gets it when there is nothing it
+          could protect: see `POST /v2/createOrder`, Stops and the position.
 
         A request refused by risk checks is rejected in full. A rejected create produces no
         order; a rejected modify leaves the existing order unchanged. These failures require
         a change in account or market state, a smaller order, more collateral, or a user
         decision; do not automatically retry them unchanged. Resting-order cancellations
-        appear separately as `cancelReason: RISK_CANCELLED`. A protective stop whose child
-        fails risk checks is cancelled with `RISK_REJECTED`; see `CancelReason`.
+        appear separately as `cancelReason: RISK_CANCELLED`. A protective stop is
+        checked again when it is about to fire: see `POST /v2/createOrder`, Firing.
 
         Protective stops:
         - `TRIGGER_IOC_MUST_NOT_EXPIRE_ERROR`: an IOC trigger cannot carry `expiresAfter`.
@@ -2090,9 +2096,9 @@ tags:
         risk checks when it was about to fill. Delivered on `walletOrderChanges`, with any
         previous fills preserved. A create or modify refused at request acceptance instead
         returns a `RequestErrorCode`.
-      - `OCO_SIBLING_FIRED`: the other stop of the pair fired and has nothing left to fill, or
-        this one was resting when the other fired. A stop that fires and rests does not cancel its pair. See `POST
-        /v2/createOrder`, Paired stops.
+      - `OCO_SIBLING_FIRED`: the other stop of its pair ended this one. A resting stop leaves its
+        armed pair in place. Follow each `orderId` to its own end: see `POST /v2/createOrder`,
+        Paired stops.
       - `ENTRY_NOT_FILLED`: the order this stop was attached to ended with nothing filled,
         so there is nothing to protect.
       - `ATTACHED_STOP_FIRED`: a stop attached to this order fired, and what was left of the
@@ -2103,9 +2109,9 @@ tags:
         order reaches the account's own resting order.
       - `POSITION_CLOSED`: the position this stop protected is closed or reversed. Applies to
         an armed stop (`triggered: false`) and to a fired one that was still resting.
-      - `RISK_REJECTED`: the child of this stop failed pre-trade risk checks when it fired. The
-        stop is cancelled with `triggered: false` and is not retried; its pair stays armed. Also
-        a trigger order that failed these checks when it was released.
+      - `RISK_REJECTED`: this stop was refused for good when it was about to fire. A refusal that
+        can pass leaves it armed instead: see `POST /v2/createOrder`, Firing. Also a trigger order
+        that failed the pre-trade risk checks when it was released.
       - `PARTIAL_FILL`: the unfilled quantity was cancelled. Check `cumQty` for the
         quantity filled, which can be zero. You can place a new order for the remaining
         quantity.
