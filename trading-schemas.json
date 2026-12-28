@@ -3496,7 +3496,7 @@
         },
         "triggerPx": {
           "$ref": "#/definitions/SignedDecimal",
-          "description": "Trigger price. Maps to on-chain `OrderDetails.triggerPrice`. Required for STOP_LOSS/TAKE_PROFIT, which fire when the market's mark price crosses this level; it is also the reference the `limitPx` band is measured from (see `limitPx`). On a LIMIT, send it only together with `triggerDirection`: the order then waits for the mark price to reach it. The mark price must not be past it already (`TRIGGER_ALREADY_CROSSED_ERROR`).",
+          "description": "Trigger price. Maps to on-chain `OrderDetails.triggerPrice`. Required for STOP_LOSS/TAKE_PROFIT, which fire when the market's mark price crosses this level; it is also the reference the `limitPx` band is measured from (see `limitPx`). On a LIMIT, send it only together with `triggerDirection`: the order then waits for the mark price to reach it. The mark price must not have reached or passed it already (`TRIGGER_ALREADY_CROSSED_ERROR`).",
           "example": "50000.0"
         },
         "triggerDirection": {
@@ -3837,7 +3837,7 @@
         },
         "triggerPx": {
           "$ref": "#/definitions/SignedDecimal",
-          "description": "On-chain `OrderDetails.triggerPrice`. Modifiable — an armed `STOP_LOSS`/`TAKE_PROFIT` can be re-priced in place (no cancel+recreate); restate the post-modify value. Required on a `STOP_LOSS`/`TAKE_PROFIT` modify (full restate); a trigger modify that omits it is rejected. Also required on a trigger order that still waits, and omitted for every other `LIMIT` order, a released trigger order included. A new trigger price must not be one the mark price is already past (`TRIGGER_ALREADY_CROSSED_ERROR`). The post-modify `limitPx` and `triggerPx` are re-checked against the market's trigger band, so moving the trigger without moving the limit can itself put the pair outside the band (`TRIGGER_LIMIT_OUTSIDE_BAND_ERROR`).",
+          "description": "On-chain `OrderDetails.triggerPrice`. Modifiable — an armed `STOP_LOSS`/`TAKE_PROFIT` can be re-priced in place (no cancel+recreate); restate the post-modify value. Required on a `STOP_LOSS`/`TAKE_PROFIT` modify (full restate); a trigger modify that omits it is rejected. Also required on a trigger order that still waits, and omitted for every other `LIMIT` order, a released trigger order included. A new trigger price must not be one the mark price has already reached or passed (`TRIGGER_ALREADY_CROSSED_ERROR`); see POST /v2/modifyOrder. The post-modify `limitPx` and `triggerPx` are re-checked against the market's trigger band, so moving the trigger without moving the limit can itself put the pair outside the band (`TRIGGER_LIMIT_OUTSIDE_BAND_ERROR`).",
           "example": "49000.0"
         },
         "limitPx": {

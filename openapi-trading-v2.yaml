@@ -1055,8 +1055,11 @@ paths:
         `qty` it closes at most that quantity, a multiple of the market's `qtyStepSize`. Several can
         be armed at once, and their quantities may add up to more than the position: each closes no
         more than what it finds. An account can have 20 stops with a `qty` and trigger orders
-        together per market, and 100 in all (`TRIGGER_COUNT_EXCEEDED_ERROR`). A stop whose
-        `triggerPx` the mark price is already past is rejected (`TRIGGER_ALREADY_CROSSED_ERROR`).
+        together per market, and 100 in all (`TRIGGER_COUNT_EXCEEDED_ERROR`).
+
+        A stop whose `triggerPx` the mark price has already reached or passed is rejected
+        (`TRIGGER_ALREADY_CROSSED_ERROR`). While there is no fresh mark price, it is accepted and
+        checked on the next one.
 
         **Armed stops.** A protective stop is not executable liquidity until it fires. While armed,
         it remains modifiable and cancellable and appears as `OPEN`, with `triggered: false` in
@@ -1098,7 +1101,8 @@ paths:
           stop that is refused for good is cancelled alone, with `RISK_REJECTED` and
           `triggered: false`. Its pair stays.
         - If the child would self-trade, the account's conflicting resting maker orders are
-          cancelled with `PROTECTIVE_SELF_TRADE_SWEEP` so the child can execute.
+          cancelled with `PROTECTIVE_SELF_TRADE_SWEEP` so the child can execute. The order the
+          stop is attached to gets `ATTACHED_STOP_FIRED` instead.
 
         **Paired stops.** The stop-loss and the take-profit without `qty` of a position are a pair,
         and so are two stops placed together (Attached stops and pairs). A stop with a `qty` placed
@@ -1124,14 +1128,18 @@ paths:
         `cancelReasonMessage`.
 
         **Stops and the position.** A stop, or a pair of stops, placed on its own is rejected with
-        `REDUCE_ONLY_CONDITION_NOT_MET_ERROR` when there is nothing it could protect: no position it
-        could close, and no order or fill under way that could open one.
+        `REDUCE_ONLY_CONDITION_NOT_MET_ERROR` when the engine sees nothing it could protect: no
+        position it could close, and no order or fill under way that could open one.
 
-        When the position closes or reverses, by whatever route, its stops are cancelled with
-        `POSITION_CLOSED` once that has settled, armed ones and resting ones. Two kinds stay:
+        When the engine sees the position close or reverse, by whatever route, its stops are
+        cancelled with `POSITION_CLOSED` once that has settled, armed ones and resting ones. Two
+        kinds stay:
 
         - A stop attached to a LIMIT order that can still fill, until that order ends.
         - Any stop, while a fill that could open its position again has not settled yet.
+
+        After an interruption of the exchange, check your open stops. If a position was closed and
+        opened again meanwhile, its stops can still be there and protect the new one.
 
         **Resting children.** A child's fills cannot exceed the current reducible position, so the
         displayed remaining quantity can exceed what can execute. A fired child is cancel-only:
@@ -1160,7 +1168,8 @@ paths:
           order filled.
         - The order's `limitPx` must lie between the two trigger prices, also after a modification,
           and its `qty` cannot be raised above theirs. For an IOC order the mark price must lie
-          between them. A stop that is already past its trigger when the order fills fires at once.
+          between them. If the mark price has already reached or passed a stop's trigger when the
+          order fills, the stop fires on the next mark price that is still at or past it.
         - A `reduceOnly` order and a trigger order take no attached stops.
 
         On a STOP_LOSS or TAKE_PROFIT, `attachedTriggers` holds the one stop of the other type it is
@@ -1175,9 +1184,9 @@ paths:
         `BELOW`. Then it is released as an ordinary LIMIT with its `limitPx`, `qty` and `timeInForce`:
         IOC takes what is available within `limitPx`, GTC and GTT can also rest.
 
-        - The mark price must not be past `triggerPx` when it is placed
+        - The mark price must not have reached or passed `triggerPx` when it is placed
           (`TRIGGER_ALREADY_CROSSED_ERROR`), and `limitPx` must be within the permitted range around
-          it, as for a stop. `reduceOnly` and `postOnly` are not supported.
+          `triggerPx`, both as for a stop. `reduceOnly` and `postOnly` are not supported.
         - It can open a position, so margin is checked when it is released, not when it is placed. If
           the account cannot take the trade then, the order is cancelled with `RISK_REJECTED`.
         - While it waits it counts as an open order under the resting-order caps, and `cancelAll` and
@@ -1308,11 +1317,13 @@ paths:
         A TWAP cannot be modified: cancel it and place a new one.
 
         Only armed stops (`triggered: false`) can be modified; fired children are
-        cancel-only. A new `triggerPx` must not be one the mark price is already past
-        (`TRIGGER_ALREADY_CROSSED_ERROR`); keeping the current one is always accepted. A stop's `timeInForce` and shared `expiresAfter` cannot change:
-        cancel and recreate it to change either. Its post-modify `limitPx` and
-        `triggerPx` must satisfy the market's trigger-price band, or the request returns
-        `TRIGGER_LIMIT_OUTSIDE_BAND_ERROR`.
+        cancel-only. A new `triggerPx` must not be one the mark price has already reached or
+        passed (`TRIGGER_ALREADY_CROSSED_ERROR`); keeping the current one is never refused for
+        this. While a stop waits for the order it is attached to, its new `triggerPx` is compared
+        with that order's `limitPx` instead (`INPUT_VALIDATION_ERROR`). A stop's `timeInForce` and
+        shared `expiresAfter` cannot change: cancel and recreate it to change either.
+        Its post-modify `limitPx` and `triggerPx` must satisfy the market's trigger-price band, or
+        the request returns `TRIGGER_LIMIT_OUTSIDE_BAND_ERROR`.
 
         **Priority and execution**
 
@@ -1966,8 +1977,8 @@ components:
           market's available open-interest capacity.
         - `REDUCE_ONLY_CONDITION_NOT_MET_ERROR`: the order would not strictly reduce the
           current position, for example because there is no position, the side is wrong, or
-          the size would reverse it. A stop placed on its own gets it when there is nothing it
-          could protect: see `POST /v2/createOrder`, Stops and the position.
+          the size would reverse it. A stop placed on its own gets it when the engine sees nothing
+          it could protect: see `POST /v2/createOrder`, Stops and the position.
 
         A request refused by risk checks is rejected in full. A rejected create produces no
         order; a rejected modify leaves the existing order unchanged. These failures require
@@ -1989,9 +2000,9 @@ components:
           without a `qty` on that market, armed or fired and still resting. At most
           one stop-loss and one take-profit may protect a whole position. Modify or cancel
           the existing stop before replacing it.
-        - `TRIGGER_ALREADY_CROSSED_ERROR`: the mark price is already past the `triggerPx` of a
-          stop or a trigger order, on a create or a modify. Choose another trigger price, or send
-          an ordinary order.
+        - `TRIGGER_ALREADY_CROSSED_ERROR`: the mark price has already reached or passed the
+          `triggerPx` of a stop or a trigger order, on a create or a modify. Choose another
+          trigger price, or send an ordinary order.
         - `TRIGGER_COUNT_EXCEEDED_ERROR`: the account has as many stops with a `qty` and trigger
           orders as it may, on the market or in all, or as many TWAPs. Cancel some first.
 
@@ -2140,11 +2151,13 @@ tags:
       - `ENTRY_NOT_FILLED`: the order this stop was attached to ended with nothing filled,
         so there is nothing to protect.
       - `ATTACHED_STOP_FIRED`: a stop attached to this order fired, and what was left of the
-        order was cancelled, also when that stop only rests.
+        order was cancelled, also when that stop only rests, and also when the order was in the
+        stop's way.
       - `TWAP_SHORTFALL`: the last slice of a TWAP is done and part of its `qty` was not traded.
         `cumQty` is what was.
       - `PROTECTIVE_SELF_TRADE_SWEEP`: a resting maker order was cancelled to allow a
-        protective stop to execute without self-trading. This reason appears on the
+        protective stop to execute without self-trading. The order that stop is attached to gets
+        `ATTACHED_STOP_FIRED` instead. This reason appears on the
         maker's cancellation, as `SELF_TRADE_PREVENTION` does when an ordinary incoming
         order reaches the account's own resting order.
       - `POSITION_CLOSED`: the position this stop protected is closed or reversed. Applies to
