@@ -587,7 +587,7 @@
         },
         "pairId": {
           "type": "string",
-          "description": "Present on a STOP_LOSS/TAKE_PROFIT that was placed together with another order. Stops of one account and market with the same `pairId` cancel each other. It is the `orderId` of the order they are attached to, or of the first stop of a pair without one. The stop-loss and the take-profit that protect the whole position (without a `qty`) cancel each other too, but have no `pairId`. Omitted on orderHistory.",
+          "description": "Present on a STOP_LOSS/TAKE_PROFIT that was placed together with another order. Stops of one account and market with the same `pairId` are a pair. It is the `orderId` of the order they are attached to, or of the first stop of a pair without one. The stop-loss and the take-profit that protect the whole position (without a `qty`) are a pair too, but have no `pairId`. A stop that fires and rests does not cancel its pair: see POST /v2/createOrder, Paired stops. Omitted on orderHistory.",
           "example": "490346525705109504"
         },
         "activeQty": {
@@ -3508,7 +3508,7 @@
           "minItems": 1,
           "maxItems": 2,
           "items": { "$ref": "#/definitions/AttachedTrigger" },
-          "description": "Stops placed together with this order; all of them are accepted or none. On a LIMIT: at most one STOP_LOSS and one TAKE_PROFIT that protect what it fills. On a STOP_LOSS or TAKE_PROFIT: the one stop of the other type it is paired with. See POST /v2/createOrder, Attached stops and pairs."
+          "description": "Stops placed together with this order; all of them are accepted or none. On a LIMIT: at most one STOP_LOSS and one TAKE_PROFIT that protect what it fills. On a STOP_LOSS or TAKE_PROFIT: the one stop of the other type it is paired with. See POST /v2/createOrder, Attached stops and pairs. An answer without these stops in its `attachedTriggers` does not confirm them: the order itself was accepted, so read openOrders before you send anything again."
         },
         "twap": {
           "$ref": "#/definitions/TwapSchedule",
@@ -3930,6 +3930,14 @@
             "postOnlyMode": {
               "$ref": "#/definitions/PostOnlyMode",
               "description": "Optional; defaults to `REJECT`. Not carried over from the resting order: a modify is handled like a new order, so omitting it means `REJECT`. Accepted only with `postOnly: true`, otherwise `INPUT_VALIDATION_ERROR`. Not part of the signed order. See POST /v2/createOrder, Post-only orders."
+            },
+            "triggerDirection": {
+              "not": {},
+              "description": "Must be omitted: set only when the order is created."
+            },
+            "attachedTriggers": {
+              "not": {},
+              "description": "Must be omitted: stops are attached only when an order is created."
             }
           }
         }
@@ -3966,6 +3974,14 @@
             "postOnlyMode": {
               "not": {},
               "description": "Must be omitted for TP/SL: `postOnlyMode` requires `postOnly: true`."
+            },
+            "triggerDirection": {
+              "not": {},
+              "description": "Must be omitted: set only when the order is created."
+            },
+            "attachedTriggers": {
+              "not": {},
+              "description": "Must be omitted: stops are attached only when an order is created."
             }
           }
         }
