@@ -587,7 +587,7 @@
         },
         "pairId": {
           "type": "string",
-          "description": "Present on a STOP_LOSS/TAKE_PROFIT that was placed together with another order. Stops of one account and market with the same `pairId` are a pair. It is the `orderId` of the order they are attached to, or of the first stop of a pair without one. The stop-loss and the take-profit that protect the whole position (without a `qty`) are a pair too, but have no `pairId`. A stop that fires and rests does not cancel its pair: see POST /v2/createOrder, Paired stops. Omitted on orderHistory.",
+          "description": "Present on a STOP_LOSS/TAKE_PROFIT that was placed together with another order. Stops of one account and market with the same `pairId` are a pair. It is the `orderId` of the order they are attached to, or of the first stop of a pair without one. The stop-loss and the take-profit that protect the whole position (without a `qty`) are a pair too, but have no `pairId`. A resting stop leaves its armed pair in place. Follow each `orderId` to its own end: see POST /v2/createOrder, Paired stops. Omitted on orderHistory.",
           "example": "490346525705109504"
         },
         "activeQty": {
@@ -3508,7 +3508,7 @@
           "minItems": 1,
           "maxItems": 2,
           "items": { "$ref": "#/definitions/AttachedTrigger" },
-          "description": "Stops placed together with this order; all of them are accepted or none. On a LIMIT: at most one STOP_LOSS and one TAKE_PROFIT that protect what it fills. On a STOP_LOSS or TAKE_PROFIT: the one stop of the other type it is paired with. See POST /v2/createOrder, Attached stops and pairs. An answer without these stops in its `attachedTriggers` does not confirm them: the order itself was accepted, so read openOrders before you send anything again."
+          "description": "Stops placed together with this order; all of them are accepted or none. On a LIMIT: at most one STOP_LOSS and one TAKE_PROFIT that protect what it fills. On a STOP_LOSS or TAKE_PROFIT: the one stop of the other type it is paired with. See POST /v2/createOrder, Attached stops and pairs. An answer without these stops in its `attachedTriggers` does not confirm them: the order itself was accepted, so look at your open orders, your positions and your executions before you send anything again."
         },
         "twap": {
           "$ref": "#/definitions/TwapSchedule",
