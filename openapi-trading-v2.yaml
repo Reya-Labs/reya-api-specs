@@ -1081,32 +1081,56 @@ paths:
         unavailable for the market. If the limit is out of range, move it closer to the trigger
         and re-sign; changing the price will not resolve market unavailability.
 
-        **Firing and paired stops.** When the mark price crosses `triggerPx`, the stop attempts
-        to create its child. An IOC stop that would match nothing within its `limitPx` does not
-        fire: it stays armed, with its pair, and tries again on the next mark price that still
-        crosses it. A created child has `triggered: true` and cancels the stop it is paired with,
-        with `OCO_SIBLING_FIRED`. The stop-loss and take-profit without `qty` of a position are a
-        pair. Stops with a `qty` are a pair only if they were placed together (Attached stops and
-        pairs), so one placed alone cancels nothing.
-        A partial IOC fill can leave the remaining position without protection. Protection is
-        not automatically re-armed. Manually cancelling one protective leg leaves its sibling armed.
-        If a protective child would self-trade, the account's conflicting resting maker orders
-        are cancelled with `PROTECTIVE_SELF_TRADE_SWEEP` so the child can execute.
+        **Firing.** When the mark price crosses `triggerPx`, the stop creates its child: an order
+        with the stop's `orderId`, `triggered: true` and the stop's `limitPx`.
 
-        If no tradeable position remains to reduce (the position closed, reversed, or is below one
-        lot), both legs are cancelled with `POSITION_CLOSED`. If the proposed child fails pre-trade
-        risk checks, both legs are cancelled with `RISK_REJECTED`. In either case, no child is created,
-        both orders retain `triggered: false`, and protection is not automatically retried or re-armed.
-        Use `cancelReason` for handling; do not parse `cancelReasonMessage`.
+        - An IOC stop that would match nothing within its `limitPx` does not fire. It stays armed,
+          with its pair, and tries again on the next mark price that still crosses `triggerPx`. When
+          it fills only in part, the rest is cancelled and nothing is re-armed for what is left of
+          the position.
+        - A GTC/GTT stop fires also when nothing matches, and rests at `limitPx`. Firing does not
+          guarantee a fill: the market can move past the child.
+        - If the child fails pre-trade risk checks, no child is created and this stop is cancelled
+          with `RISK_REJECTED` and `triggered: false`. It is not retried. Its pair stays armed.
+        - If the child would self-trade, the account's conflicting resting maker orders are
+          cancelled with `PROTECTIVE_SELF_TRADE_SWEEP` so the child can execute.
 
-        **Resting children.** Firing does not guarantee a fill. A GTC/GTT child can remain unfilled
-        at `limitPx` if the market moves past it. Its fills cannot exceed the current reducible
-        position, so displayed remaining quantity can exceed what can execute. A zero reducible
-        quantity when it attempts to fill cancels the remainder with `POSITION_CLOSED`; closing the
-        position by another route does not immediately remove the child. A fired child is cancel-only:
-        `modifyOrder` is refused. Self-trade prevention treats a resting child like any other resting
-        order: an order from the same account that reaches it cancels it with `SELF_TRADE_PREVENTION`.
-        Explicit `cancelAll` includes the child; cancel-all-after leaves it in place.
+        **Paired stops.** The stop-loss and the take-profit without `qty` of a position are a pair,
+        and so are two stops placed together (Attached stops and pairs). A stop with a `qty` placed
+        alone is in no pair and cancels nothing. What happens to the other stop of a pair depends on
+        whether the one that fires can still fill, not on the firing alone:
+
+        - It cannot: an IOC stop that fired, or a GTC/GTT stop that filled completely when it fired.
+          The other is cancelled at once with `OCO_SIBLING_FIRED`.
+        - It rests: a GTC/GTT stop with a quantity left. The other stays armed, and partial fills of
+          the resting one do not cancel it. If it has a `qty`, it closes at most what the resting
+          one has left, and never more than the position; without a `qty` it closes what is left of
+          the position.
+        - The other fires while the first one rests: the resting one is cancelled with
+          `OCO_SIBLING_FIRED` first, so the two are never in the book together.
+        - The resting one fills completely: the other is cancelled with `OCO_SIBLING_FIRED`. In a
+          pair without `qty` it is cancelled with `POSITION_CLOSED` instead, once the position is
+          closed; if the position has grown since the first one fired, it stays armed for the rest.
+        - One of the two is cancelled by you, expires, or is refused by risk checks: the other
+          stays, for its own full size.
+
+        Follow each `orderId` to its own final status. Do not treat a stop as cancelled because its
+        pair has `triggered: true`. Use `cancelReason` for handling; do not parse
+        `cancelReasonMessage`.
+
+        **Stops and the position.** A stop, or a pair of stops, placed on its own is rejected with
+        `REDUCE_ONLY_CONDITION_NOT_MET_ERROR` when the account has no position it could close and no
+        open order that could open one. When the position closes or reverses, by whatever route,
+        each stop that protected it is cancelled with `POSITION_CLOSED`, armed or already resting,
+        without another mark price or fill. Stops attached to a LIMIT order that can still fill stay
+        until that order ends.
+
+        **Resting children.** A child's fills cannot exceed the current reducible position, so the
+        displayed remaining quantity can exceed what can execute. A fired child is cancel-only:
+        `modifyOrder` is refused. Self-trade prevention treats a resting child like any other
+        resting order: an order from the same account that reaches it cancels it with
+        `SELF_TRADE_PREVENTION`. Explicit `cancelAll` includes the child; cancel-all-after leaves it
+        in place.
 
         Stops and their children only reduce positions, even though their signed `reduceOnly`
         field is `false`. They cannot open a new position.
@@ -1123,15 +1147,16 @@ paths:
           fill, up to the order's `qty`.
         - If the order ends with nothing filled, for any reason, they are cancelled with
           `ENTRY_NOT_FILLED`. If it ends after a partial fill they stay, for what was filled.
-        - When one fires, the other is cancelled with `OCO_SIBLING_FIRED` and what is left of the
-          order with `ATTACHED_STOP_FIRED`.
+        - When one fires, what is left of the order is cancelled with `ATTACHED_STOP_FIRED`, also
+          when the stop only rests. The other stop follows the rules of Paired stops, for what the
+          order filled.
         - The order's `limitPx` must lie between the two trigger prices, also after a modification,
           and its `qty` cannot be raised above theirs. For an IOC order the mark price must lie
           between them. A stop that is already past its trigger when the order fills fires at once.
         - A `reduceOnly` order and a trigger order take no attached stops.
 
         On a STOP_LOSS or TAKE_PROFIT, `attachedTriggers` holds the one stop of the other type it is
-        paired with: when one fires, the other is cancelled.
+        paired with: see Paired stops.
 
         The response lists the attached stops with their `orderId`. Each can be modified and
         cancelled on its own. `pairId` on an order tells which ones belong together; the two
@@ -1897,7 +1922,8 @@ components:
           market's available open-interest capacity.
         - `REDUCE_ONLY_CONDITION_NOT_MET_ERROR`: the order would not strictly reduce the
           current position, for example because there is no position, the side is wrong, or
-          the size would reverse it.
+          the size would reverse it. A stop placed on its own gets it when there is no
+          position it could close and no open order that could open one.
 
         A request refused by risk checks is rejected in full. A rejected create produces no
         order; a rejected modify leaves the existing order unchanged. These failures require
@@ -1915,9 +1941,10 @@ components:
           range around `triggerPx`, or stops are unavailable for the market. Move the limit
           closer to the trigger and re-sign when the price is out of range. If the message
           indicates stops are unavailable, changing the price will not resolve it.
-        - `TRIGGER_ALREADY_EXISTS_ERROR`: the account already has an armed stop of the same
-          type without a `qty` on that market. At most one stop-loss and one take-profit may
-          protect a whole position. Modify or cancel the existing stop before replacing it.
+        - `TRIGGER_ALREADY_EXISTS_ERROR`: the account already has a stop of the same type
+          without a `qty` on that market, armed or fired and still resting. At most
+          one stop-loss and one take-profit may protect a whole position. Modify or cancel
+          the existing stop before replacing it.
         - `TRIGGER_ALREADY_CROSSED_ERROR`: the mark price is already past the `triggerPx` of a
           stop or a trigger order, on a create or a modify. Choose another trigger price, or send
           an ordinary order.
@@ -2063,26 +2090,22 @@ tags:
         risk checks when it was about to fill. Delivered on `walletOrderChanges`, with any
         previous fills preserved. A create or modify refused at request acceptance instead
         returns a `RequestErrorCode`.
-      - `OCO_SIBLING_FIRED`: the paired stop-loss or take-profit fired and created its
-        child order. Cancelling a leg manually leaves its sibling armed; protection is not
-        automatically re-armed.
+      - `OCO_SIBLING_FIRED`: the other stop of the pair fired and has nothing left to fill, or
+        this one was resting when the other fired. A stop that fires and rests does not cancel its pair. See `POST
+        /v2/createOrder`, Paired stops.
       - `ENTRY_NOT_FILLED`: the order this stop was attached to ended with nothing filled,
         so there is nothing to protect.
       - `ATTACHED_STOP_FIRED`: a stop attached to this order fired, and what was left of the
-        order was cancelled with it.
+        order was cancelled, also when that stop only rests.
       - `PROTECTIVE_SELF_TRADE_SWEEP`: a resting maker order was cancelled to allow a
         protective stop to execute without self-trading. This reason appears on the
         maker's cancellation, as `SELF_TRADE_PREVENTION` does when an ordinary incoming
         order reaches the account's own resting order.
-      - `POSITION_CLOSED`: no tradeable quantity remains to reduce. If the position has
-        closed, reversed, or fallen below one lot before a stop fires, both protective
-        legs are cancelled with `triggered: false` and no child is created. A fired
-        child's remaining quantity is limited by the current reducible position; if that
-        quantity is zero when it attempts to fill, its remainder is cancelled.
-      - `RISK_REJECTED`: the proposed protective child failed pre-trade risk checks. Both
-        protective legs are cancelled with `triggered: false`; no child is created and
-        protection is not automatically retried or re-armed. Also a trigger order that failed
-        these checks when it was released.
+      - `POSITION_CLOSED`: the position this stop protected is closed or reversed. Applies to
+        an armed stop (`triggered: false`) and to a fired one that was still resting.
+      - `RISK_REJECTED`: the child of this stop failed pre-trade risk checks when it fired. The
+        stop is cancelled with `triggered: false` and is not retried; its pair stays armed. Also
+        a trigger order that failed these checks when it was released.
       - `PARTIAL_FILL`: the unfilled quantity was cancelled. Check `cumQty` for the
         quantity filled, which can be zero. You can place a new order for the remaining
         quantity.
