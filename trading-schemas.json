@@ -544,12 +544,12 @@
         },
         "pairId": {
           "type": "string",
-          "description": "Present on a STOP_LOSS/TAKE_PROFIT that was placed together with another order. Stops of one account and market with the same `pairId` are a pair. It is the `orderId` of the order they were placed with. Omitted on orderHistory.",
+          "description": "Shared by stops placed together: the `orderId` of the order they were placed with. Omitted on orderHistory.",
           "example": "490346525705109504"
         },
         "activeQty": {
           "$ref": "#/definitions/Qty",
-          "description": "Present on a stop that was attached to a LIMIT order: the quantity it protects, which is what that order has filled. `0` means it is waiting for the first fill. Omitted on orderHistory.",
+          "description": "Present on a stop attached to a LIMIT order: the quantity it protects, which is what that order has filled. Omitted on orderHistory.",
           "example": "0.5"
         },
         "triggered": {
@@ -3461,7 +3461,7 @@
           "minItems": 1,
           "maxItems": 2,
           "items": { "$ref": "#/definitions/AttachedTrigger" },
-          "description": "Stops placed together with this order; all of them are accepted or none. On a LIMIT: at most one STOP_LOSS and one TAKE_PROFIT. On a STOP_LOSS or TAKE_PROFIT: the one stop of the other type it is paired with. See POST /v2/createOrder, Attached stops and pairs."
+          "description": "Stops placed together with this order; all of them are accepted or none. On a LIMIT: at most one STOP_LOSS and one TAKE_PROFIT. On a STOP_LOSS or TAKE_PROFIT: the one stop of the other type it is paired with. See POST /v2/createOrder, Attached stops."
         },
         "reduceOnly": {
           "type": "boolean",
