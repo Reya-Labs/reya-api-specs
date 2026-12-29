@@ -147,12 +147,12 @@
       "title": "TriggerDirection",
       "type": "string",
       "enum": ["ABOVE", "BELOW"],
-      "description": "Which way the mark price must move to release a trigger order: `ABOVE` when it rises to `triggerPx`, `BELOW` when it falls to it. See POST /v2/createOrder, Trigger orders.",
+      "description": "Which way the mark price must move to release a trigger order: `ABOVE` when it rises to `triggerPx`, `BELOW` when it falls to it.",
       "example": "ABOVE"
     },
     "TwapSchedule": {
       "title": "TwapSchedule",
-      "description": "How a TWAP is worked off: `durationSecs / intervalSecs` slices, the first at once and one every `intervalSecs` after it. Not part of the signed order. See POST /v2/createOrder, TWAP.",
+      "description": "The schedule of a TWAP: `durationSecs / intervalSecs` slices, the first at once. Not part of the signed order. See POST /v2/createOrder, TWAP.",
       "type": "object",
       "required": ["durationSecs", "intervalSecs"],
       "properties": {
@@ -181,7 +181,7 @@
         "randomize": {
           "type": "boolean",
           "default": false,
-          "description": "Make each slice but the last up to 20% smaller or larger. Always present on an Order.",
+          "description": "Vary the size of the slices by up to 20%. Always present on an Order.",
           "example": false
         }
       },
@@ -198,7 +198,7 @@
       "title": "OrderType",
       "type": "string",
       "enum": ["LIMIT", "STOP_LOSS", "TAKE_PROFIT", "TWAP"],
-      "description": "Order type aligned with the on-chain `OrderDetails.orderType` enum: LIMIT (0) = limit order, STOP_LOSS (1) = stop-loss trigger order, TAKE_PROFIT (2) = take-profit trigger order, TWAP (3) = order worked off in slices over time.",
+      "description": "Order type aligned with the on-chain `OrderDetails.orderType` enum: LIMIT (0) = limit order, STOP_LOSS (1) = stop-loss trigger order, TAKE_PROFIT (2) = take-profit trigger order, TWAP (3) = order traded in slices over time.",
       "example": "TAKE_PROFIT"
     },
     "ExecutionType": {
@@ -226,7 +226,7 @@
       "title": "OrderStatus",
       "type": "string",
       "enum": ["OPEN", "FILLED", "CANCELLED"],
-      "description": "OPEN includes partially filled resting orders, armed protective stops and their resting children, trigger orders that still wait, and TWAPs that still run. FILLED and CANCELLED are terminal states. Use Order.triggered to tell an order that waits for its trigger from one that is in the book. Requests rejected before order creation return errors, not order-status rows."
+      "description": "OPEN includes partially filled resting orders, armed protective stops, their resting children, waiting trigger orders, and running TWAPs. FILLED and CANCELLED are terminal states. Use Order.triggered to distinguish armed stops from fired children. Requests rejected before order creation return errors, not order-status rows."
     },
     "CancelReason": {
       "title": "CancelReason",
@@ -583,25 +583,25 @@
         },
         "triggerDirection": {
           "$ref": "#/definitions/TriggerDirection",
-          "description": "Present only on a trigger order that still waits. Omitted on orderHistory."
+          "description": "Present only on a trigger order that is still waiting. Omitted on orderHistory."
         },
         "pairId": {
           "type": "string",
-          "description": "Present on a STOP_LOSS/TAKE_PROFIT that was placed together with another order. Stops of one account and market with the same `pairId` are a pair. It is the `orderId` of the order they are attached to, or of the first stop of a pair without one. The stop-loss and the take-profit that protect the whole position (without a `qty`) are a pair too, but have no `pairId`. A resting stop leaves its armed pair in place. Follow each `orderId` to its own end: see POST /v2/createOrder, Paired stops. Omitted on orderHistory.",
+          "description": "Present on a STOP_LOSS/TAKE_PROFIT that was placed together with another order. Stops of one account and market with the same `pairId` are a pair. It is the `orderId` of the order they were placed with. Omitted on orderHistory.",
           "example": "490346525705109504"
         },
         "activeQty": {
           "$ref": "#/definitions/Qty",
-          "description": "Present on a stop that was attached to a LIMIT order: how much that order has filled, which is the most this stop closes. `0` means it is waiting for the first fill and cannot fire yet. Omitted on orderHistory.",
+          "description": "Present on a stop that was attached to a LIMIT order: the quantity it protects, which is what that order has filled. `0` means it is waiting for the first fill. Omitted on orderHistory.",
           "example": "0.5"
         },
         "twap": {
           "$ref": "#/definitions/TwapSchedule",
-          "description": "The schedule of a TWAP. Present only on a TWAP. Omitted on orderHistory."
+          "description": "Present only on a TWAP. Omitted on orderHistory."
         },
         "triggered": {
           "type": "boolean",
-          "description": "For protective stops, false means armed and true means fired. For a trigger order, false means waiting and true means released; once modified, a released one is an ordinary LIMIT. Always false for any other LIMIT order and for a TWAP, which is never in the book. Fired children are cancel-only; a released trigger order is not. Omitted on orderHistory, where absence means unknown: use openOrders or walletOrderChanges to distinguish phases. On those two surfaces, omission on older deployments can be treated as false. See POST /v2/createOrder for firing and child-order behavior.",
+          "description": "For protective stops, false means armed and true means fired. For a trigger order, false means waiting and true means released. Always false for other orders. Fired children are cancel-only. Omitted on orderHistory, where absence means unknown: use openOrders or walletOrderChanges to distinguish phases. On those two surfaces, omission on older deployments can be treated as false. See POST /v2/createOrder for firing and child-order behavior.",
           "example": false
         },
         "timeInForce": {
@@ -3361,7 +3361,7 @@
     },
     "AttachedTrigger": {
       "title": "AttachedTrigger",
-      "description": "A stop placed together with another order. It is a complete order of its own with its own EIP-712 signature. What is not listed here is signed with the value of the order it comes with: `exchangeId`, `marketId`, `accountId`, `signer`, the absolute `quantity` and the envelope `deadline`. Sign `reduceOnly` and `postOnly` as false and `clientOrderId` as 0. Its side is the one that closes the position: opposite to a LIMIT it is attached to, and the same as a stop it is paired with.",
+      "description": "A stop placed together with another order, signed as an order of its own. Values not listed here are signed as those of the order it comes with: `exchangeId`, `marketId`, `accountId`, `signer`, the absolute `quantity` and the envelope `deadline`. Sign `reduceOnly` and `postOnly` as false and `clientOrderId` as 0. Its side is the one that closes the position: opposite to a LIMIT it is attached to, and the same as a stop it is paired with.",
       "type": "object",
       "required": [
         "orderType",
@@ -3378,7 +3378,7 @@
         },
         "triggerPx": {
           "$ref": "#/definitions/SignedDecimal",
-          "description": "As CreateOrderRequest.triggerPx. The `limitPx` of the order it is attached to must lie between the stop-loss and the take-profit; for an IOC order, the mark price must.",
+          "description": "As CreateOrderRequest.triggerPx.",
           "example": "48000.0"
         },
         "limitPx": {
@@ -3411,7 +3411,7 @@
     },
     "PlacedTrigger": {
       "title": "PlacedTrigger",
-      "description": "What became of one attached stop when its order was created.",
+      "description": "An attached stop, as created with its order.",
       "type": "object",
       "required": ["orderId", "orderType", "status"],
       "properties": {
@@ -3481,7 +3481,7 @@
         },
         "qty": {
           "$ref": "#/definitions/Qty",
-          "description": "Unsigned quantity; its sign in OrderDetails.quantity follows isBuy. Required for LIMIT and TWAP orders; for a TWAP it is the total of all slices. For STOP_LOSS/TAKE_PROFIT, omit it to protect the whole position and sign the full-position sentinel ±int256.max (raw, not E18), with sign from isBuy; or send it to close at most this quantity, a multiple of the market's `qtyStepSize` with no minimum, and sign it like a LIMIT's. Either way the stop closes no more than the position it finds when it fires.",
+          "description": "Unsigned quantity; its sign in OrderDetails.quantity follows isBuy. Required for LIMIT and TWAP orders; for a TWAP it is the total of all slices. For STOP_LOSS/TAKE_PROFIT, omit it to protect the whole position and sign the full-position sentinel ±int256.max (raw, not E18), with sign from isBuy; or send the most the stop may close, a multiple of the market's `qtyStepSize` with no minimum, and sign it as for a LIMIT.",
           "example": "0.1"
         },
         "orderType": {
@@ -3496,7 +3496,7 @@
         },
         "triggerPx": {
           "$ref": "#/definitions/SignedDecimal",
-          "description": "Trigger price. Maps to on-chain `OrderDetails.triggerPrice`. Required for STOP_LOSS/TAKE_PROFIT, which fire when the market's mark price crosses this level; it is also the reference the `limitPx` band is measured from (see `limitPx`). On a LIMIT, send it only together with `triggerDirection`: the order then waits for the mark price to reach it. The mark price must not have reached or passed it already (`TRIGGER_ALREADY_CROSSED_ERROR`).",
+          "description": "Trigger price. Maps to on-chain `OrderDetails.triggerPrice`. Required for STOP_LOSS/TAKE_PROFIT, which fire when the market's mark price crosses this level; it is also the reference the `limitPx` band is measured from (see `limitPx`). On a LIMIT, send it only together with `triggerDirection`, for a trigger order.",
           "example": "50000.0"
         },
         "triggerDirection": {
@@ -3508,15 +3508,15 @@
           "minItems": 1,
           "maxItems": 2,
           "items": { "$ref": "#/definitions/AttachedTrigger" },
-          "description": "Stops placed together with this order; all of them are accepted or none. On a LIMIT: at most one STOP_LOSS and one TAKE_PROFIT that protect what it fills. On a STOP_LOSS or TAKE_PROFIT: the one stop of the other type it is paired with. See POST /v2/createOrder, Attached stops and pairs. An answer without these stops in its `attachedTriggers` does not confirm them: the order itself was accepted, so look at your open orders, your positions and your executions before you send anything again."
+          "description": "Stops placed together with this order; all of them are accepted or none. On a LIMIT: at most one STOP_LOSS and one TAKE_PROFIT. On a STOP_LOSS or TAKE_PROFIT: the one stop of the other type it is paired with. See POST /v2/createOrder, Attached stops and pairs."
         },
         "twap": {
           "$ref": "#/definitions/TwapSchedule",
-          "description": "The schedule of a TWAP. Required on one, and omitted for every other order type. Not part of the signed order."
+          "description": "Required for a TWAP, and omitted for every other order type. Not part of the signed order."
         },
         "reduceOnly": {
           "type": "boolean",
-          "description": "Reduce-only intent. Required only for perp IOC and TWAP orders. Omit this field for every other order class: perp GTC/GTT, STOP_LOSS/TAKE_PROFIT, and all spot orders. Sending the field, including `false`, for those order classes is rejected with `INPUT_VALIDATION_ERROR`. Omitted values map to `false` in the signed on-chain `OrderDetails.reduceOnly` field.",
+          "description": "Reduce-only intent. Required, as `true` or `false`, only for perp IOC and TWAP orders. Omit this field for every other order class: perp GTC/GTT, STOP_LOSS/TAKE_PROFIT, and all spot orders. Sending the field, including `false`, for those order classes is rejected with `INPUT_VALIDATION_ERROR`. Omitted values map to `false` in the signed on-chain `OrderDetails.reduceOnly` field.",
           "example": false
         },
         "postOnly": {
@@ -3837,7 +3837,7 @@
         },
         "triggerPx": {
           "$ref": "#/definitions/SignedDecimal",
-          "description": "On-chain `OrderDetails.triggerPrice`. Modifiable — an armed `STOP_LOSS`/`TAKE_PROFIT` can be re-priced in place (no cancel+recreate); restate the post-modify value. Required on a `STOP_LOSS`/`TAKE_PROFIT` modify (full restate); a trigger modify that omits it is rejected. Also required on a trigger order that still waits, and omitted for every other `LIMIT` order, a released trigger order included. A new trigger price must not be one the mark price has already reached or passed (`TRIGGER_ALREADY_CROSSED_ERROR`); see POST /v2/modifyOrder. The post-modify `limitPx` and `triggerPx` are re-checked against the market's trigger band, so moving the trigger without moving the limit can itself put the pair outside the band (`TRIGGER_LIMIT_OUTSIDE_BAND_ERROR`).",
+          "description": "On-chain `OrderDetails.triggerPrice`. Modifiable — an armed `STOP_LOSS`/`TAKE_PROFIT` can be re-priced in place (no cancel+recreate); restate the post-modify value. Required on a `STOP_LOSS`/`TAKE_PROFIT` modify (full restate); a trigger modify that omits it is rejected. Also required on a waiting trigger order; omit it for every other `LIMIT` order. The mark price must not have reached a new trigger price already (`TRIGGER_ALREADY_CROSSED_ERROR`). The post-modify `limitPx` and `triggerPx` are re-checked against the market's trigger band, so moving the trigger without moving the limit can itself put the pair outside the band (`TRIGGER_LIMIT_OUTSIDE_BAND_ERROR`).",
           "example": "49000.0"
         },
         "limitPx": {
