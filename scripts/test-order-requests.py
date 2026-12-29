@@ -52,6 +52,7 @@ class OrderRequestsTest(unittest.TestCase):
         limit = self.payload("Create", "LIMIT")
         price, direction = {"triggerPx": "2500"}, {"triggerDirection": "ABOVE"}
         validator.validate({**limit, **price, **direction})
+        validator.validate({**self.payload("Create", "LIMIT", "IOC"), **price, **direction})
         self.assertFalse(validator.is_valid({**limit, **price}))
         self.assertFalse(validator.is_valid({**limit, **direction}))
         self.assertFalse(validator.is_valid({**limit, **price, "triggerDirection": "UP"}))
