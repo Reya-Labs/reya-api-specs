@@ -1097,10 +1097,11 @@ paths:
         stays armed; if it fires too, the resting one is cancelled. Cancelling one leaves the other
         armed. Use `cancelReason` for handling; do not parse `cancelReasonMessage`.
 
-        **Stops and the position.** A stop placed on its own needs a position, or an order that could
-        open one (`REDUCE_ONLY_CONDITION_NOT_MET_ERROR`). When the position is closed or reversed, its
-        stops are cancelled with `POSITION_CLOSED`, except those attached to an order that can still
-        fill.
+        **Stops and the position.** Stops and their children only reduce a position, even though their
+        signed `reduceOnly` field is `false`. To open a position at a trigger price, use a trigger order
+        (see below). A stop placed on its own needs a position, or an order that could open one
+        (`REDUCE_ONLY_CONDITION_NOT_MET_ERROR`). When the position is closed or reversed, its stops are
+        cancelled with `POSITION_CLOSED`, except those attached to an order that can still fill.
 
         **Resting children.** A child's fills cannot exceed the current reducible position, so the
         displayed remaining quantity can exceed what can execute. A fired child is cancel-only:
@@ -1108,9 +1109,6 @@ paths:
         resting order: an order from the same account that reaches it cancels it with
         `SELF_TRADE_PREVENTION`. Explicit `cancelAll` includes the child; cancel-all-after leaves it
         in place.
-
-        Stops and their children only reduce positions, even though their signed `reduceOnly`
-        field is `false`. They cannot open a new position.
 
         **Attached stops.** `attachedTriggers` places up to two stops with an order, accepted or
         rejected together and counted as one placement. Each is signed as an order of its own (see
