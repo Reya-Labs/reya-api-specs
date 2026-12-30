@@ -2,10 +2,12 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
     "TriggerOrderType": {
+      "title": "TriggerOrderType",
       "type": "string",
       "enum": ["STOP_LOSS", "TAKE_PROFIT"]
     },
     "LimitOrderType": {
+      "title": "LimitOrderType",
       "type": "string",
       "enum": ["LIMIT"]
     },
@@ -99,6 +101,8 @@
         "TRIGGER_IOC_MUST_NOT_EXPIRE_ERROR",
         "TRIGGER_LIMIT_OUTSIDE_BAND_ERROR",
         "TRIGGER_ALREADY_EXISTS_ERROR",
+        "TRIGGER_ALREADY_CROSSED_ERROR",
+        "TRIGGER_COUNT_EXCEEDED_ERROR",
         "ORDER_EXPIRES_TOO_SOON_ERROR",
         "OPEN_ORDER_COUNT_EXCEEDED_ERROR",
         "OPEN_ORDER_NOTIONAL_EXCEEDED_ERROR",
@@ -133,6 +137,13 @@
       "enum": ["IOC", "GTC", "GTT"],
       "description": "Order time in force (IOC = Immediate or Cancel, GTC = Good Till Cancel, GTT = Good Till Time)",
       "example": "GTC"
+    },
+    "TriggerDirection": {
+      "title": "TriggerDirection",
+      "type": "string",
+      "enum": ["ABOVE", "BELOW"],
+      "description": "Which way the mark price must move to release a trigger order: `ABOVE` when it rises to `triggerPx`, `BELOW` when it falls to it.",
+      "example": "ABOVE"
     },
     "PostOnlyMode": {
       "title": "PostOnlyMode",
@@ -173,7 +184,7 @@
       "title": "OrderStatus",
       "type": "string",
       "enum": ["OPEN", "FILLED", "CANCELLED"],
-      "description": "OPEN includes partially filled resting orders, armed protective stops, and their resting children. FILLED and CANCELLED are terminal states. Use Order.triggered to distinguish armed stops from fired children. Requests rejected before order creation return errors, not order-status rows."
+      "description": "OPEN includes partially filled resting orders, armed protective stops, their resting children, and waiting trigger orders. FILLED and CANCELLED are terminal states. Use Order.triggered to distinguish armed stops from fired children. Requests rejected before order creation return errors, not order-status rows."
     },
     "CancelReason": {
       "title": "CancelReason",
@@ -191,6 +202,8 @@
         "RISK_CANCELLED",
         "RISK_REJECTED",
         "OCO_SIBLING_FIRED",
+        "ENTRY_NOT_FILLED",
+        "ATTACHED_STOP_FIRED",
         "POSITION_CLOSED",
         "PARTIAL_FILL"
       ],
@@ -522,12 +535,26 @@
         },
         "triggerPx": {
           "$ref": "#/definitions/PriceValue",
-          "description": "Price at which TP/SL orders will be triggered, should not be set for other order types.",
+          "description": "Price at which a STOP_LOSS/TAKE_PROFIT fires or a trigger order is released. Omitted for every other order.",
           "example": "50000.0"
+        },
+        "triggerDirection": {
+          "$ref": "#/definitions/TriggerDirection",
+          "description": "Present only on a trigger order that is still waiting. Omitted on orderHistory."
+        },
+        "pairId": {
+          "type": "string",
+          "description": "Shared by stops placed together: the `orderId` of the order they were placed with. Omitted on orderHistory.",
+          "example": "490346525705109504"
+        },
+        "activeQty": {
+          "$ref": "#/definitions/Qty",
+          "description": "Present on a stop attached to a LIMIT order: the quantity it protects, which is what that order has filled. Omitted on orderHistory.",
+          "example": "0.5"
         },
         "triggered": {
           "type": "boolean",
-          "description": "For protective stops, false means armed and true means fired; never true for LIMIT orders. Fired children are cancel-only. Omitted on orderHistory, where absence means unknown: use openOrders or walletOrderChanges to distinguish phases. On those two surfaces, omission on older deployments can be treated as false. See POST /v2/createOrder for firing and child-order behavior.",
+          "description": "For protective stops, false means armed and true means fired. For a trigger order, false means waiting and true means released. Always false for other orders. Fired children are cancel-only. Omitted on orderHistory, where absence means unknown: use openOrders or walletOrderChanges to distinguish phases. On those two surfaces, omission on older deployments can be treated as false. See POST /v2/createOrder for firing and child-order behavior.",
           "example": false
         },
         "timeInForce": {
@@ -3285,6 +3312,84 @@
       },
       "additionalProperties": true
     },
+    "AttachedTrigger": {
+      "title": "AttachedTrigger",
+      "description": "A stop placed together with another order, signed as an order of its own. Values not listed here are signed as those of the order it comes with: `exchangeId`, `marketId`, `accountId`, `signer`, the absolute `quantity` and the envelope `deadline`. Sign `reduceOnly` and `postOnly` as false and `clientOrderId` as 0. Its side is the one that closes the position: opposite to a LIMIT it is attached to, and the same as a stop it is paired with.",
+      "type": "object",
+      "required": [
+        "orderType",
+        "triggerPx",
+        "limitPx",
+        "timeInForce",
+        "nonce",
+        "signature"
+      ],
+      "properties": {
+        "orderType": {
+          "$ref": "#/definitions/TriggerOrderType",
+          "description": "STOP_LOSS or TAKE_PROFIT."
+        },
+        "triggerPx": {
+          "$ref": "#/definitions/SignedDecimal",
+          "description": "As CreateOrderRequest.triggerPx.",
+          "example": "48000.0"
+        },
+        "limitPx": {
+          "$ref": "#/definitions/SignedDecimal",
+          "description": "As CreateOrderRequest.limitPx for a stop.",
+          "example": "46560.0"
+        },
+        "timeInForce": {
+          "$ref": "#/definitions/TimeInForce",
+          "description": "As CreateOrderRequest.timeInForce for a stop: what its fired child becomes.",
+          "example": "IOC"
+        },
+        "expiresAfter": {
+          "$ref": "#/definitions/UnsignedInteger",
+          "description": "As CreateOrderRequest.expiresAfter. Only for GTT.",
+          "example": 1676923200
+        },
+        "nonce": {
+          "type": "string",
+          "description": "Must be higher than the nonce of the order it comes with and of the attached stop before it.",
+          "example": "1234567891"
+        },
+        "signature": {
+          "type": "string",
+          "description": "EIP-712 signature over this stop's own `Order` envelope.",
+          "example": "0x1234..."
+        }
+      },
+      "additionalProperties": true
+    },
+    "PlacedTrigger": {
+      "title": "PlacedTrigger",
+      "description": "In the createOrder response: the stop created for one `AttachedTrigger` of the request.",
+      "type": "object",
+      "required": ["orderId", "orderType", "status"],
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "example": "490346525705109505"
+        },
+        "orderType": {
+          "$ref": "#/definitions/TriggerOrderType"
+        },
+        "status": {
+          "$ref": "#/definitions/OrderStatus",
+          "description": "OPEN, or CANCELLED with `cancelReason: ENTRY_NOT_FILLED` when an IOC order filled nothing."
+        },
+        "cancelReason": {
+          "$ref": "#/definitions/CancelReason",
+          "description": "Present only when `status` is CANCELLED."
+        },
+        "cancelReasonMessage": {
+          "type": "string",
+          "description": "Human-readable explanation of `cancelReason`. Present only when `cancelReason` is present."
+        }
+      },
+      "additionalProperties": true
+    },
     "CreateOrderRequest": {
       "title": "CreateOrderRequest",
       "description": "Create an order with an EIP-712 signature, nonce, and deadline. Field descriptions define signed values and order-class requirements. See POST /v2/createOrder for execution and protective-stop behavior.",
@@ -3329,7 +3434,7 @@
         },
         "qty": {
           "$ref": "#/definitions/Qty",
-          "description": "Unsigned quantity, required for LIMIT orders; its sign in OrderDetails.quantity follows isBuy. Omit for STOP_LOSS/TAKE_PROFIT and sign the full-position sentinel ±int256.max (raw, not E18), with sign from isBuy. A protective stop takes its executable size from the position when it fires.",
+          "description": "Unsigned quantity; its sign in OrderDetails.quantity follows isBuy. Required for LIMIT orders. For STOP_LOSS/TAKE_PROFIT, omit it to protect the whole position and sign the full-position sentinel ±int256.max (raw, not E18), with sign from isBuy; or send the most the stop may close, a multiple of the market's `qtyStepSize` with no minimum, and sign it as for a LIMIT.",
           "example": "0.1"
         },
         "orderType": {
@@ -3344,8 +3449,19 @@
         },
         "triggerPx": {
           "$ref": "#/definitions/SignedDecimal",
-          "description": "Trigger price, required for STOP_LOSS/TAKE_PROFIT and omitted for LIMIT. Maps to on-chain `OrderDetails.triggerPrice`. The trigger fires when the market's mark price crosses this level; it is also the reference the `limitPx` band is measured from (see `limitPx`).",
+          "description": "Trigger price. Maps to on-chain `OrderDetails.triggerPrice`. Required for STOP_LOSS/TAKE_PROFIT, which fire when the market's mark price crosses this level; it is also the reference the `limitPx` band is measured from (see `limitPx`). On a LIMIT, send it only together with `triggerDirection`, for a trigger order.",
           "example": "50000.0"
+        },
+        "triggerDirection": {
+          "$ref": "#/definitions/TriggerDirection",
+          "description": "Required on a LIMIT with a `triggerPx`, and omitted otherwise: a STOP_LOSS/TAKE_PROFIT takes its direction from its type and side. Not part of the signed order."
+        },
+        "attachedTriggers": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": { "$ref": "#/definitions/AttachedTrigger" },
+          "description": "Stops placed together with this order; all of them are accepted or none. On a LIMIT: at most one STOP_LOSS and one TAKE_PROFIT. On a STOP_LOSS or TAKE_PROFIT: the one stop of the other type it is paired with. See POST /v2/createOrder, Attached stops."
         },
         "reduceOnly": {
           "type": "boolean",
@@ -3421,6 +3537,24 @@
                 ]
               }
             ]
+          },
+          {
+            "description": "A trigger order is a LIMIT with both `triggerPx` and `triggerDirection`.",
+            "properties": {
+              "orderType": { "$ref": "#/definitions/LimitOrderType" }
+            },
+            "required": ["orderType"],
+            "oneOf": [
+              { "required": ["triggerPx"] },
+              { "required": ["triggerDirection"] }
+            ]
+          },
+          {
+            "description": "A STOP_LOSS/TAKE_PROFIT takes its direction from its type and side.",
+            "properties": {
+              "orderType": { "$ref": "#/definitions/TriggerOrderType" }
+            },
+            "required": ["orderType", "triggerDirection"]
           },
           {
             "description": "`postOnlyMode` requires `postOnly: true`.",
@@ -3508,6 +3642,11 @@
           "$ref": "#/definitions/UnsignedInteger",
           "description": "Number of fills produced by this request, starting at firstFillId. Omitted if no fill occurred; positive whenever present.",
           "example": 2
+        },
+        "attachedTriggers": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/PlacedTrigger" },
+          "description": "The stops placed with this order, in the order they were sent. Omitted when the request had none."
         }
       },
       "additionalProperties": true
@@ -3610,7 +3749,7 @@
         },
         "triggerPx": {
           "$ref": "#/definitions/SignedDecimal",
-          "description": "On-chain `OrderDetails.triggerPrice`. Modifiable — an armed `STOP_LOSS`/`TAKE_PROFIT` can be re-priced in place (no cancel+recreate); restate the post-modify value. Omit for a `LIMIT` order. Required on a `STOP_LOSS`/`TAKE_PROFIT` modify (full restate); a trigger modify that omits it is rejected. The post-modify `limitPx` and `triggerPx` are re-checked against the market's trigger band, so moving the trigger without moving the limit can itself put the pair outside the band (`TRIGGER_LIMIT_OUTSIDE_BAND_ERROR`).",
+          "description": "On-chain `OrderDetails.triggerPrice`. Modifiable — an armed `STOP_LOSS`/`TAKE_PROFIT` can be re-priced in place (no cancel+recreate); restate the post-modify value. Required on a `STOP_LOSS`/`TAKE_PROFIT` modify (full restate); a trigger modify that omits it is rejected. Also required on a waiting trigger order; omit it for every other `LIMIT` order. The mark price must not have reached a new trigger price already (`TRIGGER_ALREADY_CROSSED_ERROR`). The post-modify `limitPx` and `triggerPx` are re-checked against the market's trigger band, so moving the trigger without moving the limit can itself put the pair outside the band (`TRIGGER_LIMIT_OUTSIDE_BAND_ERROR`).",
           "example": "49000.0"
         },
         "limitPx": {
@@ -3620,7 +3759,7 @@
         },
         "qty": {
           "$ref": "#/definitions/Qty",
-          "description": "The post-modify TOTAL order quantity (not remaining). Required for a `LIMIT` modify; omit for a `STOP_LOSS`/`TAKE_PROFIT` modify — a trigger modify restates the signed full-position sentinel (`quantity = ±int256.max`, sign from `isBuy`; protect the whole position). When present, send the complete intended value even when it is unchanged from the resting order. Must be strictly greater than the order's `cumQty` (else `MODIFY_QTY_BELOW_FILLED_ERROR`). A decrease at an unchanged resting price (after any `SLIDE` repricing) preserves queue priority; an increase loses it.",
+          "description": "The post-modify TOTAL order quantity (not remaining). Required for a `LIMIT` modify. For a `STOP_LOSS`/`TAKE_PROFIT` placed without `qty`, omit it and restate the signed full-position sentinel (`quantity = ±int256.max`, sign from `isBuy`; protect the whole position); for one placed with `qty`, send the same or a new one. A stop cannot gain or lose its `qty`. When present, send the complete intended value even when it is unchanged from the resting order. Must be strictly greater than the order's `cumQty` (else `MODIFY_QTY_BELOW_FILLED_ERROR`). A decrease at an unchanged resting price (after any `SLIDE` repricing) preserves queue priority; an increase loses it.",
           "example": "0.1"
         },
         "expiresAfter": {
@@ -3699,6 +3838,14 @@
             "postOnlyMode": {
               "$ref": "#/definitions/PostOnlyMode",
               "description": "Optional; defaults to `REJECT`. Not carried over from the resting order: a modify is handled like a new order, so omitting it means `REJECT`. Accepted only with `postOnly: true`, otherwise `INPUT_VALIDATION_ERROR`. Not part of the signed order. See POST /v2/createOrder, Post-only orders."
+            },
+            "triggerDirection": {
+              "not": {},
+              "description": "Must be omitted: set only when the order is created."
+            },
+            "attachedTriggers": {
+              "not": {},
+              "description": "Must be omitted: stops are attached only when an order is created."
             }
           }
         }
@@ -3731,6 +3878,14 @@
             "postOnlyMode": {
               "not": {},
               "description": "Must be omitted for TP/SL: `postOnlyMode` requires `postOnly: true`."
+            },
+            "triggerDirection": {
+              "not": {},
+              "description": "Must be omitted: set only when the order is created."
+            },
+            "attachedTriggers": {
+              "not": {},
+              "description": "Must be omitted: stops are attached only when an order is created."
             }
           }
         }

@@ -23,7 +23,11 @@ class OrderRequestsTest(unittest.TestCase):
         if operation == "Modify":
             result["orderId"] = "123"
         if order_type == "LIMIT":
-            result.update(qty="1", reduceOnly=False, postOnly=False)
+            result.update(qty="1", postOnly=False)
+            # A create that can rest takes no `reduceOnly`, false included; a
+            # modify restates it for every LIMIT.
+            if operation == "Modify" or tif == "IOC":
+                result["reduceOnly"] = False
         else:
             result["triggerPx"] = "2500"
         if tif == "GTT":
@@ -42,6 +46,49 @@ class OrderRequestsTest(unittest.TestCase):
                             for value in (False, True, None, 0, "false"):
                                 self.assertFalse(validator.is_valid({**payload, field: value}))
                         self.assertFalse(validator.is_valid({**payload, "reduceOnly": False, "postOnly": False}))
+
+    def test_a_trigger_order_needs_its_price_and_its_direction(self):
+        validator = self.validator("Create")
+        limit = self.payload("Create", "LIMIT")
+        price, direction = {"triggerPx": "2500"}, {"triggerDirection": "ABOVE"}
+        validator.validate({**limit, **price, **direction})
+        validator.validate({**self.payload("Create", "LIMIT", "IOC"), **price, **direction})
+        self.assertFalse(validator.is_valid({**limit, **price}))
+        self.assertFalse(validator.is_valid({**limit, **direction}))
+        self.assertFalse(validator.is_valid({**limit, **price, "triggerDirection": "UP"}))
+        stop = self.payload("Create")
+        self.assertFalse(validator.is_valid({**stop, **direction}))
+        validator.validate({**stop, "qty": "0.5"})
+
+    def test_attached_triggers(self):
+        validator = self.validator("Create")
+        leg = dict(
+            orderType="STOP_LOSS", triggerPx="2400", limitPx="2328", timeInForce="IOC",
+            nonce="2", signature="0x" + "11" * 65,
+        )
+        take = {**leg, "orderType": "TAKE_PROFIT", "triggerPx": "2600", "nonce": "3"}
+        order = self.payload("Create", "LIMIT")
+        for legs in ([leg], [take], [leg, take]):
+            validator.validate({**order, "attachedTriggers": legs})
+        validator.validate({**self.payload("Create"), "qty": "1", "attachedTriggers": [take]})
+        for legs in ([], [leg, take, take], [{**leg, "orderType": "LIMIT"}]):
+            self.assertFalse(validator.is_valid({**order, "attachedTriggers": legs}))
+        for field in leg:
+            partial = {key: value for key, value in leg.items() if key != field}
+            self.assertFalse(validator.is_valid({**order, "attachedTriggers": [partial]}), field)
+
+    def test_what_is_set_at_creation_is_refused_on_a_modify(self):
+        validator = self.validator("Modify")
+        leg = dict(
+            orderType="STOP_LOSS", triggerPx="2400", limitPx="2328", timeInForce="IOC",
+            nonce="2", signature="0x" + "11" * 65,
+        )
+        for order_type in ("LIMIT", "STOP_LOSS", "TAKE_PROFIT"):
+            payload = self.payload("Modify", order_type)
+            validator.validate(payload)
+            for field, value in (("triggerDirection", "ABOVE"), ("attachedTriggers", [leg])):
+                with self.subTest(order_type=order_type, field=field):
+                    self.assertFalse(validator.is_valid({**payload, field: value}))
 
     def test_limit_modify_still_requires_both_booleans(self):
         validator = self.validator("Modify")
