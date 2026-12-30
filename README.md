@@ -30,6 +30,9 @@ It's recommended to include this repo as a git submodule in your project. As an 
 
 ### Writing descriptions
 
+Describe what a client sends, gets back and has to handle. Leave out how the exchange
+works inside. Say each rule once, briefly.
+
 Keep shared schema descriptions short: explain what the type represents and point to
 its operation or reference section. Keep units, signing requirements, valid values,
 and field availability beside the relevant fields.
