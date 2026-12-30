@@ -11,6 +11,11 @@
       "type": "string",
       "enum": ["LIMIT"]
     },
+    "TwapOrderType": {
+      "title": "TwapOrderType",
+      "type": "string",
+      "enum": ["TWAP"]
+    },
     "Symbol": {
       "title": "Symbol",
       "type": "string",
@@ -145,6 +150,43 @@
       "description": "Which way the mark price must move to release a trigger order: `ABOVE` when it rises to `triggerPx`, `BELOW` when it falls to it.",
       "example": "ABOVE"
     },
+    "TwapSchedule": {
+      "title": "TwapSchedule",
+      "description": "The schedule of a TWAP: `durationSecs / intervalSecs` slices, the first at once. Not part of the signed order. See POST /v2/createOrder, TWAP.",
+      "type": "object",
+      "required": ["durationSecs", "intervalSecs"],
+      "properties": {
+        "durationSecs": {
+          "type": "integer",
+          "minimum": 300,
+          "maximum": 86400,
+          "description": "Length of the run in seconds. A whole multiple of `intervalSecs`, for at least 2 slices.",
+          "example": 7200
+        },
+        "intervalSecs": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 3600,
+          "description": "Seconds between two slices.",
+          "example": 60
+        },
+        "slippageBps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300,
+          "default": 50,
+          "description": "How far from the mark price a slice may trade, in basis points. `limitPx` always applies as well. Always present on an Order.",
+          "example": 50
+        },
+        "randomize": {
+          "type": "boolean",
+          "default": false,
+          "description": "Vary the size of the slices by up to 20%. Always present on an Order.",
+          "example": false
+        }
+      },
+      "additionalProperties": true
+    },
     "PostOnlyMode": {
       "title": "PostOnlyMode",
       "type": "string",
@@ -155,8 +197,8 @@
     "OrderType": {
       "title": "OrderType",
       "type": "string",
-      "enum": ["LIMIT", "STOP_LOSS", "TAKE_PROFIT"],
-      "description": "Order type aligned with the on-chain `OrderDetails.orderType` enum: LIMIT = limit order, STOP_LOSS = stop-loss trigger order, TAKE_PROFIT = take-profit trigger order.",
+      "enum": ["LIMIT", "STOP_LOSS", "TAKE_PROFIT", "TWAP"],
+      "description": "Order type aligned with the on-chain `OrderDetails.orderType` enum: LIMIT (0) = limit order, STOP_LOSS (1) = stop-loss trigger order, TAKE_PROFIT (2) = take-profit trigger order, TWAP (3) = order traded in slices over time.",
       "example": "TAKE_PROFIT"
     },
     "ExecutionType": {
@@ -184,7 +226,7 @@
       "title": "OrderStatus",
       "type": "string",
       "enum": ["OPEN", "FILLED", "CANCELLED"],
-      "description": "OPEN includes partially filled resting orders, armed protective stops, their resting children, and waiting trigger orders. FILLED and CANCELLED are terminal states. Use Order.triggered to distinguish armed stops from fired children. Requests rejected before order creation return errors, not order-status rows."
+      "description": "OPEN includes partially filled resting orders, armed protective stops, their resting children, waiting trigger orders, and running TWAPs. FILLED and CANCELLED are terminal states. Use Order.triggered to distinguish armed stops from fired children. Requests rejected before order creation return errors, not order-status rows."
     },
     "CancelReason": {
       "title": "CancelReason",
@@ -204,6 +246,7 @@
         "OCO_SIBLING_FIRED",
         "ENTRY_NOT_FILLED",
         "ATTACHED_STOP_FIRED",
+        "TWAP_SHORTFALL",
         "POSITION_CLOSED",
         "PARTIAL_FILL"
       ],
@@ -552,6 +595,10 @@
           "description": "Present on a stop attached to a LIMIT order: the quantity it protects, which is what that order has filled. Omitted on orderHistory.",
           "example": "0.5"
         },
+        "twap": {
+          "$ref": "#/definitions/TwapSchedule",
+          "description": "Present only on a TWAP. Omitted on orderHistory."
+        },
         "triggered": {
           "type": "boolean",
           "description": "For protective stops, false means armed and true means fired. For a trigger order, false means waiting and true means released. Always false for other orders. Fired children are cancel-only. Omitted on orderHistory, where absence means unknown: use openOrders or walletOrderChanges to distinguish phases. On those two surfaces, omission on older deployments can be treated as false. See POST /v2/createOrder for firing and child-order behavior.",
@@ -569,7 +616,7 @@
         },
         "reduceOnly": {
           "type": "boolean",
-          "description": "Whether this is a reduce-only order, exclusively used for LIMIT IOC orders. `STOP_LOSS` / `TAKE_PROFIT` orders and the children they fire into are reduce-only by construction — they close the position and can never open one — yet still report `false` here, because this field mirrors the signed on-chain `OrderDetails.reduceOnly`. Do not read `false` on a stop as permission to open a position.",
+          "description": "Whether this is a reduce-only order, exclusively used for LIMIT IOC and TWAP orders. `STOP_LOSS` / `TAKE_PROFIT` orders and the children they fire into are reduce-only by construction — they close the position and can never open one — yet still report `false` here, because this field mirrors the signed on-chain `OrderDetails.reduceOnly`. Do not read `false` on a stop as permission to open a position.",
           "example": false
         },
         "postOnly": {
@@ -3429,22 +3476,22 @@
         },
         "limitPx": {
           "$ref": "#/definitions/SignedDecimal",
-          "description": "Worst acceptable execution price. Must be positive (> 0). Maps to signed `OrderDetails.limitPrice` (uint256). For a STOP_LOSS/TAKE_PROFIT, this is the child's worst execution price, not an offset added to `triggerPx`. Keep it within the permitted range around the trigger price. `TRIGGER_LIMIT_OUTSIDE_BAND_ERROR` indicates an out-of-range price or that stops are unavailable for the market.",
+          "description": "Worst acceptable execution price. Must be positive (> 0). Maps to signed `OrderDetails.limitPrice` (uint256). For a TWAP it holds for every slice. For a STOP_LOSS/TAKE_PROFIT, this is the child's worst execution price, not an offset added to `triggerPx`. Keep it within the permitted range around the trigger price. `TRIGGER_LIMIT_OUTSIDE_BAND_ERROR` indicates an out-of-range price or that stops are unavailable for the market.",
           "example": "50000.0"
         },
         "qty": {
           "$ref": "#/definitions/Qty",
-          "description": "Unsigned quantity; its sign in OrderDetails.quantity follows isBuy. Required for LIMIT orders. For STOP_LOSS/TAKE_PROFIT, omit it to protect the whole position and sign the full-position sentinel ±int256.max (raw, not E18), with sign from isBuy; or send the most the stop may close, a multiple of the market's `qtyStepSize` with no minimum, and sign it as for a LIMIT.",
+          "description": "Unsigned quantity; its sign in OrderDetails.quantity follows isBuy. Required for LIMIT and TWAP orders; for a TWAP it is the total of all slices. For STOP_LOSS/TAKE_PROFIT, omit it to protect the whole position and sign the full-position sentinel ±int256.max (raw, not E18), with sign from isBuy; or send the most the stop may close, a multiple of the market's `qtyStepSize` with no minimum, and sign it as for a LIMIT.",
           "example": "0.1"
         },
         "orderType": {
           "$ref": "#/definitions/OrderType",
-          "description": "On-chain `OrderDetails.orderType`: LIMIT, STOP_LOSS, or TAKE_PROFIT.",
+          "description": "On-chain `OrderDetails.orderType`: LIMIT, STOP_LOSS, TAKE_PROFIT, or TWAP.",
           "example": "LIMIT"
         },
         "timeInForce": {
           "$ref": "#/definitions/TimeInForce",
-          "description": "Required signed OrderDetails.timeInForce (0 = GTC, 1 = IOC, 2 = GTT). For a protective stop, selects its fired child's time in force. Only GTT carries expiresAfter; GTC and IOC omit it. See POST /v2/createOrder for execution, expiry, and invalid-combination handling.",
+          "description": "Required signed OrderDetails.timeInForce (0 = GTC, 1 = IOC, 2 = GTT). For a protective stop, selects its fired child's time in force. A TWAP is always GTT. Only GTT carries expiresAfter; GTC and IOC omit it. See POST /v2/createOrder for execution, expiry, and invalid-combination handling.",
           "example": "GTC"
         },
         "triggerPx": {
@@ -3463,14 +3510,18 @@
           "items": { "$ref": "#/definitions/AttachedTrigger" },
           "description": "Stops placed together with this order; all of them are accepted or none. On a LIMIT: at most one STOP_LOSS and one TAKE_PROFIT. On a STOP_LOSS or TAKE_PROFIT: the one stop of the other type it is paired with. See POST /v2/createOrder, Attached stops."
         },
+        "twap": {
+          "$ref": "#/definitions/TwapSchedule",
+          "description": "Required for a TWAP, and omitted for every other order type. Not part of the signed order."
+        },
         "reduceOnly": {
           "type": "boolean",
-          "description": "Reduce-only intent. Required only for perp IOC orders. Omit this field for every other order class: perp GTC/GTT, STOP_LOSS/TAKE_PROFIT, and all spot orders. Sending the field, including `false`, for those order classes is rejected with `INPUT_VALIDATION_ERROR`. Omitted values map to `false` in the signed on-chain `OrderDetails.reduceOnly` field.",
+          "description": "Reduce-only intent. Required, as `true` or `false`, only for perp IOC and TWAP orders. Omit this field for every other order class: perp GTC/GTT, STOP_LOSS/TAKE_PROFIT, and all spot orders. Sending the field, including `false`, for those order classes is rejected with `INPUT_VALIDATION_ERROR`. Omitted values map to `false` in the signed on-chain `OrderDetails.reduceOnly` field.",
           "example": false
         },
         "postOnly": {
           "type": "boolean",
-          "description": "Post-only (maker-only) intent for LIMIT GTC/GTT orders; rejected on IOC. Omit for STOP_LOSS/TAKE_PROFIT, including false: triggers sign OrderDetails.postOnly=false. A post-only LIMIT that would cross is rejected with POST_ONLY_WOULD_CROSS_ERROR unless `postOnlyMode` is `SLIDE`.",
+          "description": "Post-only (maker-only) intent for LIMIT GTC/GTT orders; rejected on IOC and TWAP. Omit for STOP_LOSS/TAKE_PROFIT, including false: triggers sign OrderDetails.postOnly=false. A post-only LIMIT that would cross is rejected with POST_ONLY_WOULD_CROSS_ERROR unless `postOnlyMode` is `SLIDE`.",
           "example": false
         },
         "postOnlyMode": {
@@ -3498,7 +3549,7 @@
         },
         "expiresAfter": {
           "$ref": "#/definitions/UnsignedInteger",
-          "description": "GTT expiry in Unix seconds, signed as OrderDetails.expiresAfter. Required for GTT, in the future and strictly greater than deadline; omitted for GTC/IOC. A protective stop and its child share this expiry. See POST /v2/createOrder for early cancellation, settlement, and expiry errors.",
+          "description": "GTT expiry in Unix seconds, signed as OrderDetails.expiresAfter. Required for GTT, in the future and strictly greater than deadline; omitted for GTC/IOC. For a TWAP it must also cover the whole run: at least `durationSecs` + 60 seconds after the order is received. A protective stop and its child share this expiry. See POST /v2/createOrder for early cancellation, settlement, and expiry errors.",
           "example": 1676923200
         },
         "clientOrderId": {
@@ -3550,11 +3601,48 @@
             ]
           },
           {
-            "description": "A STOP_LOSS/TAKE_PROFIT takes its direction from its type and side.",
+            "description": "A STOP_LOSS/TAKE_PROFIT takes its direction from its type and side, and has no schedule.",
             "properties": {
               "orderType": { "$ref": "#/definitions/TriggerOrderType" }
             },
-            "required": ["orderType", "triggerDirection"]
+            "required": ["orderType"],
+            "anyOf": [
+              { "required": ["triggerDirection"] },
+              { "required": ["twap"] }
+            ]
+          },
+          {
+            "description": "A TWAP needs its schedule, a quantity, an expiry and `reduceOnly`. It is GTT and never post-only.",
+            "properties": {
+              "orderType": { "$ref": "#/definitions/TwapOrderType" }
+            },
+            "required": ["orderType"],
+            "not": {
+              "required": ["twap", "qty", "expiresAfter", "reduceOnly"],
+              "properties": {
+                "timeInForce": { "enum": ["GTT"] },
+                "postOnly": { "enum": [false] }
+              }
+            }
+          },
+          {
+            "description": "A TWAP starts at once and takes no stops.",
+            "properties": {
+              "orderType": { "$ref": "#/definitions/TwapOrderType" }
+            },
+            "required": ["orderType"],
+            "anyOf": [
+              { "required": ["triggerPx"] },
+              { "required": ["triggerDirection"] },
+              { "required": ["attachedTriggers"] }
+            ]
+          },
+          {
+            "description": "A LIMIT has no schedule.",
+            "properties": {
+              "orderType": { "$ref": "#/definitions/LimitOrderType" }
+            },
+            "required": ["orderType", "twap"]
           },
           {
             "description": "`postOnlyMode` requires `postOnly: true`.",
@@ -3835,6 +3923,10 @@
               "description": "Post-modify maker-only flag, required for LIMIT. Omit for STOP_LOSS/TAKE_PROFIT, including false: the SDK and server reconstruct the fixed signed value false. A post-only LIMIT modification that would cross is rejected with POST_ONLY_WOULD_CROSS_ERROR and leaves the order unchanged unless `postOnlyMode` is `SLIDE`.",
               "example": false
             },
+            "twap": {
+              "not": {},
+              "description": "A TWAP cannot be modified. Cancel it and place a new one."
+            },
             "postOnlyMode": {
               "$ref": "#/definitions/PostOnlyMode",
               "description": "Optional; defaults to `REJECT`. Not carried over from the resting order: a modify is handled like a new order, so omitting it means `REJECT`. Accepted only with `postOnly: true`, otherwise `INPUT_VALIDATION_ERROR`. Not part of the signed order. See POST /v2/createOrder, Post-only orders."
@@ -3874,6 +3966,10 @@
             "postOnly": {
               "not": {},
               "description": "Must be omitted for TP/SL, including false. The signed value is reconstructed as false."
+            },
+            "twap": {
+              "not": {},
+              "description": "A TWAP cannot be modified. Cancel it and place a new one."
             },
             "postOnlyMode": {
               "not": {},
