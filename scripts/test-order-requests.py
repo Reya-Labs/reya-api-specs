@@ -28,6 +28,8 @@ class OrderRequestsTest(unittest.TestCase):
             # modify restates it for every LIMIT.
             if operation == "Modify" or tif == "IOC":
                 result["reduceOnly"] = False
+        elif order_type == "TWAP":
+            result.update(qty="1", reduceOnly=False, twap=dict(durationSecs=7200, intervalSecs=60))
         else:
             result["triggerPx"] = "2500"
         if tif == "GTT":
@@ -76,6 +78,31 @@ class OrderRequestsTest(unittest.TestCase):
         for field in leg:
             partial = {key: value for key, value in leg.items() if key != field}
             self.assertFalse(validator.is_valid({**order, "attachedTriggers": [partial]}), field)
+
+    def test_a_twap_needs_its_schedule_and_is_the_only_order_with_one(self):
+        validator = self.validator("Create")
+        order = self.payload("Create", "TWAP", "GTT")
+        schedule = order["twap"]
+        validator.validate(order)
+        validator.validate({**order, "reduceOnly": True, "twap": {**schedule, "slippageBps": 300, "randomize": True}})
+        for field in ("twap", "qty", "expiresAfter", "reduceOnly"):
+            self.assertFalse(validator.is_valid({key: value for key, value in order.items() if key != field}), field)
+        for changed in (
+            {"durationSecs": 299}, {"durationSecs": 86401}, {"intervalSecs": 29}, {"intervalSecs": 3601},
+            {"slippageBps": 0}, {"slippageBps": 301}, {"slippageBps": 0.5}, {"randomize": "yes"},
+        ):
+            self.assertFalse(validator.is_valid({**order, "twap": {**schedule, **changed}}), changed)
+        for extra in ({"triggerPx": "2500"}, {"triggerDirection": "ABOVE"}, {"attachedTriggers": [None]}):
+            self.assertFalse(validator.is_valid({**order, **extra}), extra)
+        validator.validate({**order, "postOnly": False})
+        for wrong in ({"timeInForce": "GTC"}, {"timeInForce": "IOC"}, {"postOnly": True}):
+            self.assertFalse(validator.is_valid({**order, **wrong}), wrong)
+        for operation in ("Create", "Modify"):
+            for order_type in ("LIMIT", "STOP_LOSS"):
+                other = self.payload(operation, order_type)
+                self.validator(operation).validate(other)
+                self.assertFalse(self.validator(operation).is_valid({**other, "twap": schedule}))
+        self.assertFalse(self.validator("Modify").is_valid({**order, "orderId": "123", "postOnly": False}))
 
     def test_what_is_set_at_creation_is_refused_on_a_modify(self):
         validator = self.validator("Modify")
