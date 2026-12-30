@@ -3364,7 +3364,7 @@
     },
     "PlacedTrigger": {
       "title": "PlacedTrigger",
-      "description": "An attached stop, as created with its order.",
+      "description": "In the createOrder response: the stop created for one `AttachedTrigger` of the request.",
       "type": "object",
       "required": ["orderId", "orderType", "status"],
       "properties": {
